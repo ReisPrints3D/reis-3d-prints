@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom'
 import {
   ArrowRight,
   Camera,
-  CheckCircle2,
   Compass,
   Layers,
   MessageCircle,
@@ -195,50 +194,8 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* Categories Strip */}
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 py-12">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-6">
-          <div>
-            <h2 className="font-display text-2xl font-bold text-slate-900">
-              O que imprimimos
-            </h2>
-            <p className="text-sm text-slate-600">
-              Clica numa categoria para explorar exemplos no catálogo.
-            </p>
-          </div>
-          <Link
-            to="/produtos"
-            className="text-sm font-semibold text-slate-900 hover:text-amber-700 inline-flex items-center gap-1"
-          >
-            <span>Ver todos os produtos</span>
-            <ArrowRight className="w-4 h-4" />
-          </Link>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          {BRAND_CONFIG.categories.map((cat) => (
-            <Link
-              key={cat}
-              to={
-                cat === 'Personalizados'
-                  ? '/personalizados'
-                  : `/produtos?categoria=${encodeURIComponent(cat)}`
-              }
-              className="bg-white hover:border-amber-400 border border-slate-200 rounded-xl p-4 transition shadow-2xs group"
-            >
-              <div className="text-sm font-bold text-slate-900 group-hover:text-amber-700 transition">
-                {cat}
-              </div>
-              <div className="text-xs text-slate-500 mt-1">
-                {cat === 'Personalizados' ? 'Enviar foto / vídeo' : 'Pedir orçamento'}
-              </div>
-            </Link>
-          ))}
-        </div>
-      </section>
-
       {/* Notícias / Bastidores */}
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 pb-12">
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 py-12">
         <div className="space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
             <div>
@@ -351,41 +308,6 @@ export const HomePage: React.FC = () => {
               </div>
             ))}
           </div>
-        </div>
-      </section>
-
-      {/* How it Works */}
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 pb-8">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {[
-            {
-              step: '01',
-              title: 'Escolhe ou envia a tua ideia',
-              desc: 'Vê uma peça do catálogo ou preenche o formulário de Peça Personalizada com fotos ou vídeos de referência.',
-            },
-            {
-              step: '02',
-              title: 'Acertamos detalhes contigo',
-              desc: 'Conversamos por WhatsApp, Instagram ou Email sobre dimensões, cor/material e orçamento justo — sem confusões.',
-            },
-            {
-              step: '03',
-              title: 'Impressão e entrega',
-              desc: 'Produzimos a peça com atenção aos acabamentos e combinamos envio ou entrega.',
-            },
-          ].map((item) => (
-            <div
-              key={item.step}
-              className="bg-white border border-slate-200 rounded-2xl p-6 space-y-2"
-            >
-              <div className="inline-flex items-center gap-2 text-xs font-extrabold text-amber-700">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>PASSO {item.step}</span>
-              </div>
-              <h3 className="font-display text-lg font-bold text-slate-900">{item.title}</h3>
-              <p className="text-sm text-slate-600 leading-relaxed">{item.desc}</p>
-            </div>
-          ))}
         </div>
       </section>
     </div>
