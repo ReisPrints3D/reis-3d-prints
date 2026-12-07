@@ -63,6 +63,11 @@ type ActiveTab =
 type ProductsSubView = 'list' | 'create'
 type OrdersStatusFilter = 'pending' | 'finished' | 'all'
 
+const ALL_KANBAN_STAGES: string[] = [
+  ...BRAND_CONFIG.kanbanStages.filter((s) => s !== 'Finalizado'),
+  'Finalizado',
+]
+
 interface CatalogProduct extends Product {
   subcategory?: string | null
   sub_category?: string | null
@@ -108,6 +113,20 @@ interface PurchaseItem {
   date: string
   status: 'Pendente' | 'Concluída'
   lines?: PurchaseLineItem[]
+}
+
+interface OrderLineItem {
+  id: string
+  productName: string
+  qty: number
+  unitPrice: number
+  notes?: string
+}
+
+interface ManagedOrder extends Order {
+  order_code?: string
+  due_date?: string | null
+  items?: OrderLineItem[]
 }
 
 interface FairSaleItem {
@@ -245,8 +264,8 @@ const getProductSubcat = (p: CatalogProduct): string =>
 
 const isProductActive = (p: CatalogProduct): boolean => p.active !== false
 
-const isOrderFinished = (o: Order): boolean =>
-  o.order_status === 'Terminada' || o.kanban_stage === ('Pronto' as KanbanStage)
+const isOrderFinished = (o: ManagedOrder): boolean =>
+  o.order_status === 'Terminada' || (o.kanban_stage as string) === 'Finalizado'
 
 const splitMaterialAndColors = (raw?: string | null): { material: string; colors: string } => {
   const value = (raw || '').trim()
@@ -375,7 +394,7 @@ export const ManagementPage: React.FC = () => {
   const [tab, setTab] = useState<ActiveTab>('dashboard')
   const [search, setSearch] = useState('')
   const [products, setProducts] = useState<CatalogProduct[]>(DEMO_PRODUCTS)
-  const [orders, setOrders] = useState<Order[]>(DEMO_ORDERS)
+  const [orders, setOrders] = useState<ManagedOrder[]>(DEMO_ORDERS as ManagedOrder[])
   const [customers, setCustomers] = useState<CustomerItem[]>(DEMO_CUSTOMERS)
   const [suppliers, setSuppliers] = useState<SupplierItem[]>(DEMO_SUPPLIERS)
   const [purchases, setPurchases] = useState<PurchaseItem[]>(DEMO_PURCHASES)
@@ -388,7 +407,7 @@ export const ManagementPage: React.FC = () => {
   const [ordersStatusFilter, setOrdersStatusFilter] = useState<OrdersStatusFilter>('pending')
 
   // Mensagens prontas por encomenda
-  const [msgModalOrder, setMsgModalOrder] = useState<Order | null>(null)
+  const [msgModalOrder, setMsgModalOrder] = useState<ManagedOrder | null>(null)
   const [msgTemplate, setMsgTemplate] = useState<'quote' | 'payment' | 'ready'>('quote')
 
   // Dados de pagamento (MBWay / IBAN)
@@ -495,6 +514,14 @@ export const ManagementPage: React.FC = () => {
   const [lineSpools, setLineSpools] = useState('1')
   const [lineUnitPrice, setLineUnitPrice] = useState('16')
 
+  // Editar Compra passada
+  const [editingPurchaseId, setEditingPurchaseId] = useState<string | null>(null)
+  const [editPurSupplier, setEditPurSupplier] = useState('')
+  const [editPurDesc, setEditPurDesc] = useState('')
+  const [editPurAmount, setEditPurAmount] = useState('0')
+  const [editPurDate, setEditPurDate] = useState('')
+  const [editPurStatus, setEditPurStatus] = useState<'Pendente' | 'Concluída'>('Pendente')
+
   // New Product Form
   const [newProdName, setNewProdName] = useState('')
   const [newProdCat, setNewProdCat] = useState('')
@@ -543,7 +570,7 @@ export const ManagementPage: React.FC = () => {
   const [savingNews, setSavingNews] = useState(false)
   const [uploadingNewsImg, setUploadingNewsImg] = useState(false)
 
-  // New Order Form
+  // New Order Form + linhas de produtos
   const [showNewOrder, setShowNewOrder] = useState(false)
   const [selectedExistingCustomerId, setSelectedExistingCustomerId] = useState('')
   const [ordCustomer, setOrdCustomer] = useState('')
@@ -557,19 +584,29 @@ export const ManagementPage: React.FC = () => {
   const [ordTotal, setOrdTotal] = useState('0')
   const [ordCost, setOrdCost] = useState('0')
 
-  // Edit Existing Order State
+  const [ordLines, setOrdLines] = useState<OrderLineItem[]>([])
+  const [newOrdLineProduct, setNewOrdLineProduct] = useState('')
+  const [newOrdLineQty, setNewOrdLineQty] = useState('1')
+  const [newOrdLinePrice, setNewOrdLinePrice] = useState('0')
+  const [newOrdLineNotes, setNewOrdLineNotes] = useState('')
+
+  // Edit Existing Order State + linhas de produtos
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null)
   const [editOrdCustomer, setEditOrdCustomer] = useState('')
   const [editOrdContact, setEditOrdContact] = useState('')
   const [editOrdOrigin, setEditOrdOrigin] = useState<OrderOrigin>('WhatsApp')
   const [editOrdProduct, setEditOrdProduct] = useState('')
   const [editOrdDesc, setEditOrdDesc] = useState('')
-  const [editOrdStage, setEditOrdStage] = useState<KanbanStage>('Orçamento')
+  const [editOrdStage, setEditOrdStage] = useState<string>('Orçamento')
   const [editOrdPayment, setEditOrdPayment] = useState<PaymentStatus>('Não Pago')
   const [editOrdPriority, setEditOrdPriority] = useState<OrderPriority>('Normal')
   const [editOrdDueDate, setEditOrdDueDate] = useState('')
   const [editOrdTotal, setEditOrdTotal] = useState('0')
   const [editOrdCost, setEditOrdCost] = useState('0')
+  const [editOrdLines, setEditOrdLines] = useState<OrderLineItem[]>([])
+  const [editLineProduct, setEditLineProduct] = useState('')
+  const [editLineQty, setEditLineQty] = useState('1')
+  const [editLinePrice, setEditLinePrice] = useState('0')
 
   // Calculadora 3D
   const [calcPricePerKg, setCalcPricePerKg] = useState('16')
@@ -692,6 +729,7 @@ export const ManagementPage: React.FC = () => {
         (oData as any[]).map((row) => ({
           ...row,
           attachments: Array.isArray(row.attachments) ? row.attachments : [],
+          items: Array.isArray(row.items) ? row.items : [],
           total_amount: Number(row.total_amount || 0),
           cost_amount: Number(row.cost_amount || 0),
         }))
@@ -867,12 +905,11 @@ export const ManagementPage: React.FC = () => {
     }
   }, [orders, fairSales])
 
-  // Alertas para o Dashboard
   const alerts = useMemo(() => {
     const pendingOrders = orders.filter((o) => !isOrderFinished(o))
     const urgentList = pendingOrders.filter((o) => o.priority === 'Urgente')
     const unpaidList = pendingOrders.filter((o) => o.payment_status !== 'Pago')
-    const dueSoonList = pendingOrders.filter((o) => Boolean((o as any).due_date))
+    const dueSoonList = pendingOrders.filter((o) => Boolean(o.due_date))
     const pendingPurchasesList = purchases.filter((p) => p.status === 'Pendente')
 
     return {
@@ -882,19 +919,6 @@ export const ManagementPage: React.FC = () => {
       pendingPurchasesList,
     }
   }, [orders, purchases])
-
-  // Resumo de bobinas por material a partir das linhas de compra concluídas
-  const spoolsByMaterial = useMemo(() => {
-    const map = new Map<string, number>()
-    purchases.forEach((p) => {
-      if (p.status !== 'Concluída') return
-      ;(p.lines || []).forEach((l) => {
-        const key = `${l.material || 'Filamento'}${l.color ? ` · ${l.color}` : ''}`
-        map.set(key, (map.get(key) || 0) + (Number(l.spools) || 0))
-      })
-    })
-    return Array.from(map.entries())
-  }, [purchases])
 
   const calcResult = useMemo(() => {
     const pricePerKg = Math.max(0, Number(calcPricePerKg) || 0)
@@ -947,10 +971,10 @@ export const ManagementPage: React.FC = () => {
   ])
 
   const buildOrderMessageText = (
-    ord: Order,
+    ord: ManagedOrder,
     template: 'quote' | 'payment' | 'ready'
   ): string => {
-    const code = (ord as any).order_code || 'R3DP'
+    const code = ord.order_code || 'R3DP'
     const piece = ord.product_name || 'peça 3D'
     const total = Number(ord.total_amount || 0).toFixed(2)
     const payInfo = [
@@ -968,7 +992,7 @@ export const ManagementPage: React.FC = () => {
     }
 
     if (template === 'ready') {
-      return `Olá ${ord.customer_name}! A tua encomenda ${code} (${piece}) já está concluída e pronta. Avisa quando der mais jeito para combinar entrega ou levantamento!`
+      return `Olá ${ord.customer_name}! A tua encomenda ${code} (${piece}) já está pronta. Avisa quando der mais jeito para combinar entrega ou levantamento!`
     }
 
     return `Olá ${ord.customer_name}! Obrigado pelo contacto com a ${BRAND_CONFIG.name}. Para a encomenda ${code} (${piece}), o valor estimado é ${total} €.${
@@ -985,7 +1009,7 @@ export const ManagementPage: React.FC = () => {
     }
   }
 
-  const openWhatsAppForOrder = (ord: Order, text: string) => {
+  const openWhatsAppForOrder = (ord: ManagedOrder, text: string) => {
     const digits = (ord.customer_contact || '').replace(/\D+/g, '')
     const encoded = encodeURIComponent(text)
     if (digits) {
@@ -1453,13 +1477,48 @@ export const ManagementPage: React.FC = () => {
     }
   }
 
+  // Linhas de produto ao criar encomenda
+  const handleAddNewOrderLine = () => {
+    const cleanName = newOrdLineProduct.trim() || ordProduct.trim() || 'Peça 3D'
+    const qtyNum = Math.max(1, Number(newOrdLineQty) || 1)
+    const unitNum = Math.max(0, Number(newOrdLinePrice) || 0)
+
+    const line: OrderLineItem = {
+      id: `oline-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      productName: cleanName,
+      qty: qtyNum,
+      unitPrice: unitNum,
+      notes: newOrdLineNotes.trim() || undefined,
+    }
+
+    const nextLines = [...ordLines, line]
+    setOrdLines(nextLines)
+    const sum = nextLines.reduce((acc, l) => acc + l.qty * l.unitPrice, 0)
+    if (sum > 0) setOrdTotal(sum.toFixed(2))
+    setNewOrdLineProduct('')
+    setNewOrdLineQty('1')
+    setNewOrdLinePrice('0')
+    setNewOrdLineNotes('')
+  }
+
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!ordCustomer.trim() || !ordContact.trim()) return
 
-    const qtyNum = Math.max(1, Number(ordQty) || 1)
-    const baseProduct = ordProduct.trim() || 'Peça 3D'
-    const finalProductLabel = qtyNum > 1 ? `${qtyNum}x ${baseProduct}` : baseProduct
+    let finalProductLabel = ''
+    if (ordLines.length > 0) {
+      finalProductLabel = ordLines
+        .map((l) => `${l.qty}x ${l.productName}`)
+        .join(' + ')
+    } else {
+      const qtyNum = Math.max(1, Number(ordQty) || 1)
+      const baseProduct = ordProduct.trim() || 'Peça 3D'
+      finalProductLabel = qtyNum > 1 ? `${qtyNum}x ${baseProduct}` : baseProduct
+    }
+
+    const linesTotal = ordLines.reduce((acc, l) => acc + l.qty * l.unitPrice, 0)
+    const numericTotal =
+      ordLines.length > 0 && Number(ordTotal) === 0 ? linesTotal : Number(ordTotal) || 0
 
     const code = `R3DP-${String(Math.floor(1000 + Math.random() * 9000))}`
     const newOrderPayload: Record<string, any> = {
@@ -1471,12 +1530,13 @@ export const ManagementPage: React.FC = () => {
       product_name: finalProductLabel,
       description: ordDesc.trim() || null,
       attachments: [],
+      items: ordLines,
       kanban_stage: 'Orçamento' as KanbanStage,
       order_status: 'Ativa' as const,
       payment_status: 'Não Pago' as PaymentStatus,
       priority: ordPriority,
       due_date: ordDueDate || null,
-      total_amount: Number(ordTotal) || 0,
+      total_amount: numericTotal,
       cost_amount: Number(ordCost) || 0,
     }
 
@@ -1491,8 +1551,18 @@ export const ManagementPage: React.FC = () => {
           {
             ...(data as any),
             attachments: [],
-            total_amount: Number((data as any).total_amount || 0),
+            items: ordLines,
+            total_amount: Number((data as any).total_amount || numericTotal),
             cost_amount: Number((data as any).cost_amount || 0),
+          },
+          ...prev,
+        ])
+      } else {
+        setOrders((prev) => [
+          {
+            id: `ord-${Date.now()}`,
+            ...(newOrderPayload as ManagedOrder),
+            created_at: new Date().toISOString(),
           },
           ...prev,
         ])
@@ -1501,7 +1571,7 @@ export const ManagementPage: React.FC = () => {
       setOrders((prev) => [
         {
           id: `ord-${Date.now()}`,
-          ...(newOrderPayload as Order),
+          ...(newOrderPayload as ManagedOrder),
           created_at: new Date().toISOString(),
         },
         ...prev,
@@ -1517,36 +1587,68 @@ export const ManagementPage: React.FC = () => {
     setOrdDueDate('')
     setOrdTotal('0')
     setOrdCost('0')
+    setOrdLines([])
     setShowNewOrder(false)
     showToast(`Encomenda ${code} criada!`)
   }
 
-  const startEditingOrder = (ord: Order) => {
+  const startEditingOrder = (ord: ManagedOrder) => {
     setEditingOrderId(ord.id)
     setEditOrdCustomer(ord.customer_name)
     setEditOrdContact(ord.customer_contact)
     setEditOrdOrigin(ord.origin)
     setEditOrdProduct(ord.product_name || '')
     setEditOrdDesc(ord.description || '')
-    setEditOrdStage(ord.kanban_stage)
+    setEditOrdStage(ord.kanban_stage as string)
     setEditOrdPayment(ord.payment_status)
     setEditOrdPriority(ord.priority)
-    setEditOrdDueDate((ord as any).due_date || '')
+    setEditOrdDueDate(ord.due_date || '')
     setEditOrdTotal(String(ord.total_amount ?? 0))
     setEditOrdCost(String(ord.cost_amount ?? 0))
+    setEditOrdLines(ord.items || [])
+    setEditLineProduct('')
+    setEditLineQty('1')
+    setEditLinePrice('0')
   }
 
-  const handleSaveEditedOrder = async (e: React.FormEvent, ord: Order) => {
+  const handleAddEditOrderLine = () => {
+    const cleanName = editLineProduct.trim() || 'Peça 3D'
+    const qtyNum = Math.max(1, Number(editLineQty) || 1)
+    const unitNum = Math.max(0, Number(editLinePrice) || 0)
+    const line: OrderLineItem = {
+      id: `eline-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      productName: cleanName,
+      qty: qtyNum,
+      unitPrice: unitNum,
+    }
+    const nextLines = [...editOrdLines, line]
+    setEditOrdLines(nextLines)
+    const sum = nextLines.reduce((acc, l) => acc + l.qty * l.unitPrice, 0)
+    if (sum > 0) setEditOrdTotal(sum.toFixed(2))
+    setEditLineProduct('')
+    setEditLineQty('1')
+    setEditLinePrice('0')
+  }
+
+  const handleSaveEditedOrder = async (e: React.FormEvent, ord: ManagedOrder) => {
     e.preventDefault()
     if (!editOrdCustomer.trim() || !editOrdContact.trim()) return
+
+    const isFinalStage = editOrdStage === 'Finalizado'
+    const summaryFromLines =
+      editOrdLines.length > 0
+        ? editOrdLines.map((l) => `${l.qty}x ${l.productName}`).join(' + ')
+        : editOrdProduct.trim() || 'Peça 3D'
 
     const updatedFields: Record<string, any> = {
       customer_name: editOrdCustomer.trim(),
       customer_contact: editOrdContact.trim(),
       origin: editOrdOrigin,
-      product_name: editOrdProduct.trim() || 'Peça 3D',
+      product_name: summaryFromLines,
       description: editOrdDesc.trim() || null,
+      items: editOrdLines,
       kanban_stage: editOrdStage,
+      order_status: isFinalStage ? 'Terminada' : 'Ativa',
       payment_status: editOrdPayment,
       priority: editOrdPriority,
       due_date: editOrdDueDate || null,
@@ -1563,32 +1665,60 @@ export const ManagementPage: React.FC = () => {
     }
 
     setEditingOrderId(null)
-    showToast(`Encomenda ${(ord as any).order_code || ''} atualizada!`)
+    showToast(`Encomenda ${ord.order_code || ''} atualizada!`)
   }
 
-  const toggleOrderFinished = async (ord: Order) => {
-    const nextStatus = isOrderFinished(ord) ? 'Ativa' : 'Terminada'
+  const toggleOrderFinished = async (ord: ManagedOrder) => {
+    const nextFinished = !isOrderFinished(ord)
+    const nextStatus = nextFinished ? 'Terminada' : 'Ativa'
+    const nextStage = nextFinished
+      ? 'Finalizado'
+      : (ord.kanban_stage as string) === 'Finalizado'
+        ? 'Pronto'
+        : ord.kanban_stage
+
     setOrders((prev) =>
       prev.map((o) =>
-        o.id === ord.id ? ({ ...o, order_status: nextStatus } as Order) : o
+        o.id === ord.id
+          ? ({
+              ...o,
+              order_status: nextStatus,
+              kanban_stage: nextStage as KanbanStage,
+            } as ManagedOrder)
+          : o
       )
     )
     if (isSupabaseConfigured && supabase && !ord.id.startsWith('ord-')) {
-      await supabase.from('orders').update({ order_status: nextStatus }).eq('id', ord.id)
+      await supabase
+        .from('orders')
+        .update({ order_status: nextStatus, kanban_stage: nextStage })
+        .eq('id', ord.id)
     }
     showToast(
-      nextStatus === 'Terminada'
-        ? 'Encomenda movida para Finalizadas'
-        : 'Encomenda reativada nas Pendentes'
+      nextFinished
+        ? 'Encomenda marcada como Finalizada'
+        : 'Encomenda movida para Pendentes'
     )
   }
 
-  const updateOrderStage = async (orderId: string, stage: KanbanStage) => {
+  const updateOrderStage = async (orderId: string, stage: string) => {
+    const nextStatus = stage === 'Finalizado' ? 'Terminada' : 'Ativa'
     setOrders((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, kanban_stage: stage } : o))
+      prev.map((o) =>
+        o.id === orderId
+          ? ({
+              ...o,
+              kanban_stage: stage as KanbanStage,
+              order_status: nextStatus,
+            } as ManagedOrder)
+          : o
+      )
     )
     if (isSupabaseConfigured && supabase && !orderId.startsWith('ord-')) {
-      await supabase.from('orders').update({ kanban_stage: stage }).eq('id', orderId)
+      await supabase
+        .from('orders')
+        .update({ kanban_stage: stage, order_status: nextStatus })
+        .eq('id', orderId)
     }
     showToast(`Etapa atualizada para "${stage}"`)
   }
@@ -1823,7 +1953,7 @@ export const ManagementPage: React.FC = () => {
     showToast('Fornecedor removido')
   }
 
-  // Compras + detalhe por linha
+  // Compras + detalhe por linha + editar compras passadas
   const handleAddPurchaseLine = () => {
     const cleanLabel =
       lineLabel.trim() || `${lineMaterial} ${lineColor}`.trim() || 'Item de compra'
@@ -1892,6 +2022,48 @@ export const ManagementPage: React.FC = () => {
     setPurLines([])
     setShowNewPurchaseForm(false)
     showToast('Compra registada!')
+  }
+
+  const startEditingPurchase = (pur: PurchaseItem) => {
+    setEditingPurchaseId(pur.id)
+    setEditPurSupplier(pur.supplierName)
+    setEditPurDesc(pur.description)
+    setEditPurAmount(String(pur.amount ?? 0))
+    setEditPurDate(pur.date || '')
+    setEditPurStatus(pur.status)
+  }
+
+  const handleSaveEditedPurchase = async (e: React.FormEvent, pur: PurchaseItem) => {
+    e.preventDefault()
+    if (!editPurDesc.trim()) return
+
+    const updatedFields: Partial<PurchaseItem> = {
+      supplierName: editPurSupplier.trim() || pur.supplierName,
+      description: editPurDesc.trim(),
+      amount: Math.max(0, Number(editPurAmount) || 0),
+      date: editPurDate || pur.date,
+      status: editPurStatus,
+    }
+
+    setPurchases((prev) =>
+      prev.map((item) => (item.id === pur.id ? { ...item, ...updatedFields } : item))
+    )
+
+    if (isSupabaseConfigured && supabase && !pur.id.startsWith('pur-')) {
+      await supabase
+        .from('purchases')
+        .update({
+          supplier_name: updatedFields.supplierName,
+          description: updatedFields.description,
+          amount: updatedFields.amount,
+          purchase_date: updatedFields.date,
+          status: updatedFields.status,
+        })
+        .eq('id', pur.id)
+    }
+
+    setEditingPurchaseId(null)
+    showToast('Compra atualizada!')
   }
 
   // Feiras com data de início e data de fim
@@ -2027,7 +2199,7 @@ export const ManagementPage: React.FC = () => {
     if (!q) return true
     return (
       o.customer_name.toLowerCase().includes(q) ||
-      String((o as any).order_code || '').toLowerCase().includes(q) ||
+      String(o.order_code || '').toLowerCase().includes(q) ||
       (o.product_name || '').toLowerCase().includes(q) ||
       o.customer_contact.toLowerCase().includes(q)
     )
@@ -2104,7 +2276,7 @@ export const ManagementPage: React.FC = () => {
       day: number | null
       dateKey: string | null
       holiday?: string
-      deliveries: Order[]
+      deliveries: ManagedOrder[]
       fairs: FairEventItem[]
     }> = []
 
@@ -2114,7 +2286,7 @@ export const ManagementPage: React.FC = () => {
 
     for (let d = 1; d <= daysInMonth; d++) {
       const key = toIsoDateKey(calYear, calMonth, d)
-      const dayDeliveries = orders.filter((o) => (o as any).due_date === key)
+      const dayDeliveries = orders.filter((o) => o.due_date === key)
       const dayFairs = fairs.filter((f) => dateOccursInRange(key, f.startDate, f.endDate))
       cells.push({
         day: d,
@@ -2287,7 +2459,7 @@ export const ManagementPage: React.FC = () => {
               className={navBtnClass('purchases')}
             >
               <ShoppingCart className="w-4 h-4 shrink-0" />
-              <span>Compras &amp; Bobinas</span>
+              <span>Compras</span>
             </button>
           </div>
 
@@ -2341,7 +2513,7 @@ export const ManagementPage: React.FC = () => {
                     Mensagem Pronta · {msgModalOrder.customer_name}
                   </h2>
                   <p className="text-xs text-slate-500">
-                    {(msgModalOrder as any).order_code || 'R3DP'} · {msgModalOrder.customer_contact}
+                    {msgModalOrder.order_code || 'R3DP'} · {msgModalOrder.customer_contact}
                   </p>
                 </div>
                 <button
@@ -2455,7 +2627,6 @@ export const ManagementPage: React.FC = () => {
               </p>
             </div>
 
-            {/* Central de Alertas */}
             <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -2588,7 +2759,6 @@ export const ManagementPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Dados de Pagamento (MBWay / IBAN) */}
             <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
               <div className="flex items-center gap-2">
                 <CreditCard className="w-4 h-4 text-slate-700" />
@@ -2644,7 +2814,7 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* ENCOMENDAS (PENDENTES vs FINALIZADAS + MENSAGENS PRONTAS) */}
+        {/* ENCOMENDAS (PENDENTES vs FINALIZADAS + LINHAS DE PRODUTOS) */}
         {tab === 'orders' && (
           <div className="space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2667,7 +2837,6 @@ export const ManagementPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Separador Pendentes / Finalizadas */}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -2707,166 +2876,239 @@ export const ManagementPage: React.FC = () => {
             {showNewOrder && (
               <form
                 onSubmit={handleCreateOrder}
-                className="bg-white border border-slate-200 rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4"
+                className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4"
               >
-                <div className="sm:col-span-3">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Cliente Existente (opcional)
-                  </label>
-                  <select
-                    value={selectedExistingCustomerId}
-                    onChange={(e) => handleSelectExistingCustomerForOrder(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-slate-50"
-                  >
-                    <option value="">
-                      Selecionar cliente existente (ou preencher novo abaixo)...
-                    </option>
-                    {customers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({buildCustomerSummaryContact(c)})
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="sm:col-span-3">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Cliente Existente (opcional)
+                    </label>
+                    <select
+                      value={selectedExistingCustomerId}
+                      onChange={(e) => handleSelectExistingCustomerForOrder(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-slate-50"
+                    >
+                      <option value="">
+                        Selecionar cliente existente (ou preencher novo abaixo)...
                       </option>
-                    ))}
-                  </select>
+                      {customers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({buildCustomerSummaryContact(c)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Nome do Cliente *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={ordCustomer}
+                      onChange={(e) => setOrdCustomer(e.target.value)}
+                      placeholder="Ex: João Silva"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Contacto *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={ordContact}
+                      onChange={(e) => setOrdContact(e.target.value)}
+                      placeholder="WhatsApp / @Instagram / Email"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Origem
+                    </label>
+                    <select
+                      value={ordOrigin}
+                      onChange={(e) => setOrdOrigin(e.target.value as OrderOrigin)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                    >
+                      <option value="WhatsApp">WhatsApp</option>
+                      <option value="Instagram">Instagram</option>
+                      <option value="Site">Site</option>
+                      <option value="Outro">Outro</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Peça / Produto Rápido
+                    </label>
+                    <input
+                      type="text"
+                      value={ordProduct}
+                      onChange={(e) => setOrdProduct(e.target.value)}
+                      placeholder="Ex: Suporte comando"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Quantidade (un.)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={ordQty}
+                      onChange={(e) => setOrdQty(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Data de Entrega
+                    </label>
+                    <input
+                      type="date"
+                      value={ordDueDate}
+                      onChange={(e) => setOrdDueDate(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Prioridade
+                    </label>
+                    <select
+                      value={ordPriority}
+                      onChange={(e) => setOrdPriority(e.target.value as OrderPriority)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                    >
+                      <option value="Normal">Normal</option>
+                      <option value="Urgente">Urgente</option>
+                      <option value="Baixa">Baixa</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Valor de Venda (€)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={ordTotal}
+                      onChange={(e) => setOrdTotal(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Custo Material (€)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={ordCost}
+                      onChange={(e) => setOrdCost(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-3">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Notas (cor, filamento, medidas...)
+                    </label>
+                    <input
+                      type="text"
+                      value={ordDesc}
+                      onChange={(e) => setOrdDesc(e.target.value)}
+                      placeholder="Ex: PLA Matte preto, 12 cm..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Nome do Cliente *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={ordCustomer}
-                    onChange={(e) => setOrdCustomer(e.target.value)}
-                    placeholder="Ex: João Silva"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
+                {/* Linhas de vários produtos na encomenda */}
+                <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Linhas de produtos diferentes na encomenda (opcional)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                    <input
+                      type="text"
+                      value={newOrdLineProduct}
+                      onChange={(e) => setNewOrdLineProduct(e.target.value)}
+                      placeholder="Produto / peça"
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      value={newOrdLineQty}
+                      onChange={(e) => setNewOrdLineQty(e.target.value)}
+                      placeholder="Qtd"
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                    />
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={newOrdLinePrice}
+                      onChange={(e) => setNewOrdLinePrice(e.target.value)}
+                      placeholder="Preço un. (€)"
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={newOrdLineNotes}
+                      onChange={(e) => setNewOrdLineNotes(e.target.value)}
+                      placeholder="Cor / detalhe"
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddNewOrderLine}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold"
+                    >
+                      + Linha
+                    </button>
+                  </div>
+
+                  {ordLines.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {ordLines.map((l) => (
+                        <span
+                          key={l.id}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-xs font-medium text-amber-950"
+                        >
+                          <span>
+                            {l.qty}x {l.productName} ({(l.qty * l.unitPrice).toFixed(2)} €)
+                            {l.notes ? ` · ${l.notes}` : ''}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOrdLines((prev) => prev.filter((x) => x.id !== l.id))
+                            }
+                            className="text-amber-700 hover:text-rose-600"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Contacto *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={ordContact}
-                    onChange={(e) => setOrdContact(e.target.value)}
-                    placeholder="WhatsApp / @Instagram / Email"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Origem
-                  </label>
-                  <select
-                    value={ordOrigin}
-                    onChange={(e) => setOrdOrigin(e.target.value as OrderOrigin)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                  >
-                    <option value="WhatsApp">WhatsApp</option>
-                    <option value="Instagram">Instagram</option>
-                    <option value="Site">Site</option>
-                    <option value="Outro">Outro</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Peça / Produto
-                  </label>
-                  <input
-                    type="text"
-                    value={ordProduct}
-                    onChange={(e) => setOrdProduct(e.target.value)}
-                    placeholder="Ex: Suporte comando"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Quantidade (un.)
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    step="1"
-                    value={ordQty}
-                    onChange={(e) => setOrdQty(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Data de Entrega
-                  </label>
-                  <input
-                    type="date"
-                    value={ordDueDate}
-                    onChange={(e) => setOrdDueDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Prioridade
-                  </label>
-                  <select
-                    value={ordPriority}
-                    onChange={(e) => setOrdPriority(e.target.value as OrderPriority)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                  >
-                    <option value="Normal">Normal</option>
-                    <option value="Urgente">Urgente</option>
-                    <option value="Baixa">Baixa</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Valor de Venda (€)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={ordTotal}
-                    onChange={(e) => setOrdTotal(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Custo Material (€)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={ordCost}
-                    onChange={(e) => setOrdCost(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div className="sm:col-span-3">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Notas (cor, filamento, medidas...)
-                  </label>
-                  <input
-                    type="text"
-                    value={ordDesc}
-                    onChange={(e) => setOrdDesc(e.target.value)}
-                    placeholder="Ex: PLA Matte preto, 12 cm..."
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div className="sm:col-span-3 flex justify-end">
+                <div className="flex justify-end">
                   <button
                     type="submit"
                     className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold"
@@ -2898,139 +3140,204 @@ export const ManagementPage: React.FC = () => {
                     <form
                       key={ord.id}
                       onSubmit={(e) => handleSaveEditedOrder(e, ord)}
-                      className="grid grid-cols-1 sm:grid-cols-3 gap-3"
+                      className="space-y-3"
                     >
-                      <div>
-                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                          Cliente *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={editOrdCustomer}
-                          onChange={(e) => setEditOrdCustomer(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                        />
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                            Cliente *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={editOrdCustomer}
+                            onChange={(e) => setEditOrdCustomer(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                            Contacto *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={editOrdContact}
+                            onChange={(e) => setEditOrdContact(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                            Peça / Resumo
+                          </label>
+                          <input
+                            type="text"
+                            value={editOrdProduct}
+                            onChange={(e) => setEditOrdProduct(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                            Etapa
+                          </label>
+                          <select
+                            value={editOrdStage}
+                            onChange={(e) => setEditOrdStage(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                          >
+                            {ALL_KANBAN_STAGES.map((st) => (
+                              <option key={st} value={st}>
+                                {st}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                            Pagamento
+                          </label>
+                          <select
+                            value={editOrdPayment}
+                            onChange={(e) =>
+                              setEditOrdPayment(e.target.value as PaymentStatus)
+                            }
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                          >
+                            <option value="Não Pago">Não Pago</option>
+                            <option value="Sinal Pago">Sinal Pago</option>
+                            <option value="Pago">Pago</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                            Prioridade
+                          </label>
+                          <select
+                            value={editOrdPriority}
+                            onChange={(e) =>
+                              setEditOrdPriority(e.target.value as OrderPriority)
+                            }
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                          >
+                            <option value="Baixa">Baixa</option>
+                            <option value="Normal">Normal</option>
+                            <option value="Urgente">Urgente</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                            Data de Entrega
+                          </label>
+                          <input
+                            type="date"
+                            value={editOrdDueDate}
+                            onChange={(e) => setEditOrdDueDate(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                            Valor de Venda (€)
+                          </label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={editOrdTotal}
+                            onChange={(e) => setEditOrdTotal(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                            Custo Material (€)
+                          </label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={editOrdCost}
+                            onChange={(e) => setEditOrdCost(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                          />
+                        </div>
+                        <div className="sm:col-span-3">
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                            Notas da Encomenda
+                          </label>
+                          <input
+                            type="text"
+                            value={editOrdDesc}
+                            onChange={(e) => setEditOrdDesc(e.target.value)}
+                            placeholder="Alterações / notas da encomenda..."
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                          />
+                        </div>
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                          Contacto *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={editOrdContact}
-                          onChange={(e) => setEditOrdContact(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                        />
+
+                      <div className="pt-2 border-t border-slate-100 space-y-2">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Itens da encomenda
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                          <input
+                            type="text"
+                            value={editLineProduct}
+                            onChange={(e) => setEditLineProduct(e.target.value)}
+                            placeholder="Adicionar item / peça"
+                            className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                          />
+                          <input
+                            type="number"
+                            min="1"
+                            value={editLineQty}
+                            onChange={(e) => setEditLineQty(e.target.value)}
+                            className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                          />
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={editLinePrice}
+                            onChange={(e) => setEditLinePrice(e.target.value)}
+                            placeholder="Preço un. (€)"
+                            className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddEditOrderLine}
+                            className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold"
+                          >
+                            + Adicionar Linha
+                          </button>
+                        </div>
+                        {editOrdLines.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {editOrdLines.map((l) => (
+                              <span
+                                key={l.id}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-medium"
+                              >
+                                <span>
+                                  {l.qty}x {l.productName} ({(l.qty * l.unitPrice).toFixed(2)} €)
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditOrdLines((prev) =>
+                                      prev.filter((x) => x.id !== l.id)
+                                    )
+                                  }
+                                  className="text-slate-400 hover:text-rose-600"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                          Peça / Produto
-                        </label>
-                        <input
-                          type="text"
-                          value={editOrdProduct}
-                          onChange={(e) => setEditOrdProduct(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                          Etapa
-                        </label>
-                        <select
-                          value={editOrdStage}
-                          onChange={(e) => setEditOrdStage(e.target.value as KanbanStage)}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                        >
-                          {BRAND_CONFIG.kanbanStages.map((st) => (
-                            <option key={st} value={st}>
-                              {st}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                          Pagamento
-                        </label>
-                        <select
-                          value={editOrdPayment}
-                          onChange={(e) =>
-                            setEditOrdPayment(e.target.value as PaymentStatus)
-                          }
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                        >
-                          <option value="Não Pago">Não Pago</option>
-                          <option value="Sinal Pago">Sinal Pago</option>
-                          <option value="Pago">Pago</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                          Prioridade
-                        </label>
-                        <select
-                          value={editOrdPriority}
-                          onChange={(e) =>
-                            setEditOrdPriority(e.target.value as OrderPriority)
-                          }
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                        >
-                          <option value="Baixa">Baixa</option>
-                          <option value="Normal">Normal</option>
-                          <option value="Urgente">Urgente</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                          Data de Entrega
-                        </label>
-                        <input
-                          type="date"
-                          value={editOrdDueDate}
-                          onChange={(e) => setEditOrdDueDate(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                          Valor de Venda (€)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          value={editOrdTotal}
-                          onChange={(e) => setEditOrdTotal(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                          Custo Material (€)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          value={editOrdCost}
-                          onChange={(e) => setEditOrdCost(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                        />
-                      </div>
-                      <div className="sm:col-span-3">
-                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                          Notas da Encomenda
-                        </label>
-                        <input
-                          type="text"
-                          value={editOrdDesc}
-                          onChange={(e) => setEditOrdDesc(e.target.value)}
-                          placeholder="Alterações / notas da encomenda..."
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                        />
-                      </div>
-                      <div className="sm:col-span-3 flex justify-end gap-2">
+
+                      <div className="flex justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => setEditingOrderId(null)}
@@ -3069,7 +3376,7 @@ export const ManagementPage: React.FC = () => {
                     return (
                       <tr key={ord.id} className="hover:bg-slate-50/70">
                         <td className="py-3.5 px-4 font-mono text-xs font-semibold text-slate-700">
-                          {(ord as any).order_code || '—'}
+                          {ord.order_code || '—'}
                         </td>
                         <td className="py-3.5 px-4">
                           <div className="font-semibold text-slate-900">
@@ -3092,12 +3399,10 @@ export const ManagementPage: React.FC = () => {
                         <td className="py-3.5 px-4">
                           <select
                             value={ord.kanban_stage}
-                            onChange={(e) =>
-                              updateOrderStage(ord.id, e.target.value as KanbanStage)
-                            }
+                            onChange={(e) => updateOrderStage(ord.id, e.target.value)}
                             className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-medium bg-white"
                           >
-                            {BRAND_CONFIG.kanbanStages.map((st) => (
+                            {ALL_KANBAN_STAGES.map((st) => (
                               <option key={st} value={st}>
                                 {st}
                               </option>
@@ -3477,7 +3782,7 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* PRODUÇÃO (KANBAN) */}
+        {/* PRODUÇÃO (KANBAN COM PRONTO E FINALIZADO) */}
         {tab === 'kanban' && (
           <div className="space-y-5">
             <div>
@@ -3485,13 +3790,15 @@ export const ManagementPage: React.FC = () => {
                 Produção · Quadro Kanban
               </h1>
               <p className="text-sm text-slate-500">
-                Acompanha cada peça desde o orçamento até ficar pronta.
+                Pronto = peça pronta para entrega/levantamento · Finalizado = já entregue/concluído.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-5 gap-4 items-start">
-              {BRAND_CONFIG.kanbanStages.map((stage) => {
-                const stageOrders = filteredOrders.filter((o) => o.kanban_stage === stage)
+            <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-6 gap-4 items-start">
+              {ALL_KANBAN_STAGES.map((stage) => {
+                const stageOrders = filteredOrders.filter(
+                  (o) => (o.kanban_stage as string) === stage
+                )
                 return (
                   <div
                     key={stage}
@@ -3514,7 +3821,7 @@ export const ManagementPage: React.FC = () => {
                         >
                           <div className="flex items-center justify-between gap-1">
                             <span className="text-[11px] font-mono font-semibold text-slate-500">
-                              {(ord as any).order_code || 'R3DP'}
+                              {ord.order_code || 'R3DP'}
                             </span>
                             {ord.priority === 'Urgente' && (
                               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">
@@ -3530,12 +3837,10 @@ export const ManagementPage: React.FC = () => {
                           </div>
                           <select
                             value={ord.kanban_stage}
-                            onChange={(e) =>
-                              updateOrderStage(ord.id, e.target.value as KanbanStage)
-                            }
+                            onChange={(e) => updateOrderStage(ord.id, e.target.value)}
                             className="w-full mt-1 px-2 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-medium"
                           >
-                            {BRAND_CONFIG.kanbanStages.map((st) => (
+                            {ALL_KANBAN_STAGES.map((st) => (
                               <option key={st} value={st}>
                                 Mover para: {st}
                               </option>
@@ -3781,7 +4086,7 @@ export const ManagementPage: React.FC = () => {
                             key={o.id}
                             className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 truncate"
                           >
-                            {(o as any).order_code || 'R3DP'} · {o.customer_name}
+                            {o.order_code || 'R3DP'} · {o.customer_name}
                           </div>
                         ))}
                     </div>
@@ -3790,7 +4095,6 @@ export const ManagementPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Registo Rápido de Total Vendido em Feira */}
             <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
               <div className="flex items-center gap-2">
                 <Store className="w-4 h-4 text-amber-600" />
@@ -5260,16 +5564,16 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* COMPRAS & BOBINAS */}
+        {/* COMPRAS (COM EDIÇÃO DE COMPRAS PASSADAS E SEM CONTADOR DE BOBINAS) */}
         {tab === 'purchases' && (
           <div className="space-y-6">
             <div className="flex items-center justify-between">
               <div>
                 <h1 className="font-display text-2xl font-bold text-slate-900">
-                  Compras &amp; Bobinas
+                  Compras
                 </h1>
                 <p className="text-sm text-slate-500">
-                  Regista compras, linhas de bobinas/artigos e acompanha entradas concluídas.
+                  Regista compras a fornecedores, detalhe por linha e altera registos passados.
                 </p>
               </div>
               <button
@@ -5281,24 +5585,6 @@ export const ManagementPage: React.FC = () => {
                 <span>Nova Compra</span>
               </button>
             </div>
-
-            {spoolsByMaterial.length > 0 && (
-              <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Bobinas registadas em compras concluídas
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {spoolsByMaterial.map(([label, count]) => (
-                    <span
-                      key={label}
-                      className="px-3 py-1 rounded-xl bg-amber-50 border border-amber-200/80 text-xs font-semibold text-amber-950"
-                    >
-                      {label}: {count} bobina(s)
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
 
             {showNewPurchaseForm && (
               <form
@@ -5366,7 +5652,6 @@ export const ManagementPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Linhas de detalhe opcional */}
                 <div className="pt-3 border-t border-slate-100 space-y-2.5">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                     Detalhe por linha (opcional)
@@ -5403,7 +5688,7 @@ export const ManagementPage: React.FC = () => {
                         min="1"
                         value={lineSpools}
                         onChange={(e) => setLineSpools(e.target.value)}
-                        title="Bobinas"
+                        title="Quantidade"
                         className="w-16 px-2 py-1.5 rounded-xl border border-slate-200 text-xs"
                       />
                       <input
@@ -5460,6 +5745,112 @@ export const ManagementPage: React.FC = () => {
               </form>
             )}
 
+            {editingPurchaseId && (
+              <div className="bg-white border-2 border-slate-900 rounded-2xl p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-base font-bold text-slate-900">
+                    Alterar Compra
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setEditingPurchaseId(null)}
+                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {purchases
+                  .filter((p) => p.id === editingPurchaseId)
+                  .map((pur) => (
+                    <form
+                      key={pur.id}
+                      onSubmit={(e) => handleSaveEditedPurchase(e, pur)}
+                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+                    >
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                          Fornecedor
+                        </label>
+                        <input
+                          type="text"
+                          value={editPurSupplier}
+                          onChange={(e) => setEditPurSupplier(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                          Descrição *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={editPurDesc}
+                          onChange={(e) => setEditPurDesc(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                          Total (€)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editPurAmount}
+                          onChange={(e) => setEditPurAmount(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                          Data
+                        </label>
+                        <input
+                          type="date"
+                          value={editPurDate}
+                          onChange={(e) => setEditPurDate(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                          Estado
+                        </label>
+                        <select
+                          value={editPurStatus}
+                          onChange={(e) =>
+                            setEditPurStatus(
+                              e.target.value as 'Pendente' | 'Concluída'
+                            )
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                        >
+                          <option value="Pendente">Pendente</option>
+                          <option value="Concluída">Concluída</option>
+                        </select>
+                      </div>
+                      <div className="sm:col-span-2 lg:col-span-5 flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingPurchaseId(null)}
+                          className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="submit"
+                          className="px-5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+                        >
+                          Guardar Alterações
+                        </button>
+                      </div>
+                    </form>
+                  ))}
+              </div>
+            )}
+
             <div className="space-y-3">
               {purchases.map((pur) => (
                 <div
@@ -5484,6 +5875,14 @@ export const ManagementPage: React.FC = () => {
                     <span className="font-bold text-sm text-slate-900">
                       {pur.amount.toFixed(2)} €
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => startEditingPurchase(pur)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Editar</span>
+                    </button>
                   </div>
                 </div>
               ))}
