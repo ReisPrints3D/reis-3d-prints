@@ -11,12 +11,14 @@ import {
   LayoutDashboard,
   Lock,
   Package,
+  Pencil,
   Plus,
   Search,
   Trash2,
   TrendingUp,
   Upload,
   Wallet,
+  X,
 } from 'lucide-react'
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
 import {
@@ -55,7 +57,18 @@ export const ManagementPage: React.FC = () => {
   const [newProdImg, setNewProdImg] = useState('')
   const [newProdActive, setNewProdActive] = useState(true)
   const [savingProd, setSavingProd] = useState(false)
-  const [uploadingImg, setUploadingImg] = useState(false)
+  const [uploadingNewImg, setUploadingNewImg] = useState(false)
+
+  // Edit Product State
+  const [editingProdId, setEditingProdId] = useState<string | null>(null)
+  const [editProdName, setEditProdName] = useState('')
+  const [editProdCat, setEditProdCat] = useState(BRAND_CONFIG.categories[0])
+  const [editProdMat, setEditProdMat] = useState('')
+  const [editProdImg, setEditProdImg] = useState('')
+  const [editProdDesc, setEditProdDesc] = useState('')
+  const [editProdActive, setEditProdActive] = useState(true)
+  const [savingEditProd, setSavingEditProd] = useState(false)
+  const [uploadingEditImg, setUploadingEditImg] = useState(false)
 
   // New Order Form
   const [showNewOrder, setShowNewOrder] = useState(false)
@@ -132,44 +145,65 @@ export const ManagementPage: React.FC = () => {
     }
   }, [orders])
 
-  const handleProductImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-
+  const uploadImageToBucket = async (file: File): Promise<string | null> => {
     if (!file.type.startsWith('image/')) {
       showToast('Escolhe um ficheiro de imagem válido (JPG, PNG, WEBP...)')
-      e.target.value = ''
-      return
+      return null
     }
-
     if (!isSupabaseConfigured || !supabase) {
-      showToast('Supabase não configurado — cola um URL ou liga a base de dados.')
-      e.target.value = ''
-      return
+      showToast('Supabase não configurado — cola um URL manualmente.')
+      return null
     }
 
-    setUploadingImg(true)
+    const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg'
+    const safeName = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
+    const filePath = `produtos/${safeName}`
+
+    const { error: uploadError } = await supabase.storage
+      .from('r3dp-media')
+      .upload(filePath, file, {
+        cacheControl: '3600',
+        upsert: false,
+      })
+
+    if (uploadError) throw uploadError
+
+    const { data } = supabase.storage.from('r3dp-media').getPublicUrl(filePath)
+    return data.publicUrl
+  }
+
+  const handleNewProductImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setUploadingNewImg(true)
     try {
-      const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg'
-      const safeName = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
-      const filePath = `produtos/${safeName}`
-
-      const { error: uploadError } = await supabase.storage
-        .from('r3dp-media')
-        .upload(filePath, file, {
-          cacheControl: '3600',
-          upsert: false,
-        })
-
-      if (uploadError) throw uploadError
-
-      const { data } = supabase.storage.from('r3dp-media').getPublicUrl(filePath)
-      setNewProdImg(data.publicUrl)
-      showToast('Foto carregada para o Supabase Storage!')
+      const url = await uploadImageToBucket(file)
+      if (url) {
+        setNewProdImg(url)
+        showToast('Imagem carregada para o Storage!')
+      }
     } catch (err: any) {
-      showToast(err?.message || 'Erro ao enviar foto para o Storage')
+      showToast(err?.message || 'Erro ao carregar imagem')
     } finally {
-      setUploadingImg(false)
+      setUploadingNewImg(false)
+      e.target.value = ''
+    }
+  }
+
+  const handleEditProductImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setUploadingEditImg(true)
+    try {
+      const url = await uploadImageToBucket(file)
+      if (url) {
+        setEditProdImg(url)
+        showToast('Nova imagem carregada para o Storage!')
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Erro ao carregar imagem')
+    } finally {
+      setUploadingEditImg(false)
       e.target.value = ''
     }
   }
@@ -220,6 +254,64 @@ export const ManagementPage: React.FC = () => {
     }
   }
 
+  const startEditingProduct = (prod: Product) => {
+    setEditingProdId(prod.id)
+    setEditProdName(prod.name)
+    setEditProdCat(prod.category)
+    setEditProdMat(prod.materials_colors || '')
+    setEditProdImg(prod.image_url || '')
+    setEditProdDesc(prod.description || '')
+    setEditProdActive(Boolean(prod.active))
+  }
+
+  const cancelEditingProduct = () => {
+    setEditingProdId(null)
+    setEditProdName('')
+    setEditProdMat('')
+    setEditProdImg('')
+    setEditProdDesc('')
+  }
+
+  const handleSaveEditedProduct = async (e: React.FormEvent, prod: Product) => {
+    e.preventDefault()
+    if (!editProdName.trim()) return
+    setSavingEditProd(true)
+
+    const updatedFields = {
+      name: editProdName.trim(),
+      category: editProdCat,
+      materials_colors: editProdMat.trim() || null,
+      image_url: editProdImg.trim() || null,
+      description: editProdDesc.trim() || null,
+      active: editProdActive,
+    }
+
+    try {
+      if (isSupabaseConfigured && supabase && !prod.id.startsWith('demo-') && !prod.id.startsWith('local-')) {
+        const { data, error } = await supabase
+          .from('products')
+          .update(updatedFields)
+          .eq('id', prod.id)
+          .select()
+          .single()
+        if (error) throw error
+        setProducts((prev) =>
+          prev.map((p) => (p.id === prod.id ? ((data as Product) || { ...p, ...updatedFields }) : p))
+        )
+      } else {
+        setProducts((prev) =>
+          prev.map((p) => (p.id === prod.id ? { ...p, ...updatedFields } : p))
+        )
+      }
+      setEditingProdId(null)
+      showToast('Produto atualizado!')
+    } catch (err: any) {
+      showToast(err?.message || 'Erro ao atualizar produto')
+    } finally {
+      setSavingEditProd(false)
+    }
+  }
+
   const toggleProductActive = async (prod: Product) => {
     const nextState = !prod.active
     setProducts((prev) =>
@@ -233,6 +325,7 @@ export const ManagementPage: React.FC = () => {
 
   const handleDeleteProduct = async (prod: Product) => {
     setProducts((prev) => prev.filter((p) => p.id !== prod.id))
+    if (editingProdId === prod.id) setEditingProdId(null)
     if (isSupabaseConfigured && supabase && !prod.id.startsWith('demo-') && !prod.id.startsWith('local-')) {
       await supabase.from('products').delete().eq('id', prod.id)
     }
@@ -890,13 +983,13 @@ export const ManagementPage: React.FC = () => {
                     <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer transition">
                       <Upload className="w-3.5 h-3.5" />
                       <span>
-                        {uploadingImg ? 'A enviar foto...' : 'Escolher foto do dispositivo'}
+                        {uploadingNewImg ? 'A enviar foto...' : 'Escolher imagem do PC/telemóvel'}
                       </span>
                       <input
                         type="file"
                         accept="image/*"
-                        disabled={uploadingImg}
-                        onChange={handleProductImageUpload}
+                        disabled={uploadingNewImg}
+                        onChange={handleNewProductImageUpload}
                         className="hidden"
                       />
                     </label>
@@ -906,16 +999,16 @@ export const ManagementPage: React.FC = () => {
                         onClick={() => setNewProdImg('')}
                         className="text-xs font-medium text-slate-500 hover:text-rose-600"
                       >
-                        Limpar foto
+                        Remover foto
                       </button>
                     )}
                   </div>
 
                   <input
-                    type="url"
+                    type="text"
                     value={newProdImg}
                     onChange={(e) => setNewProdImg(e.target.value)}
-                    placeholder="URL da foto (preenchido ao carregar ou cola link direto)"
+                    placeholder="URL da foto (preenchido automaticamente ou cola link)"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
                   />
 
@@ -926,7 +1019,7 @@ export const ManagementPage: React.FC = () => {
                         alt="Pré-visualização"
                         className="w-12 h-12 rounded-lg object-cover border border-slate-200 bg-slate-100"
                       />
-                      <span className="text-xs text-slate-500">Pré-visualização da foto</span>
+                      <span className="text-xs text-slate-500">Pré-visualização</span>
                     </div>
                   )}
                 </div>
@@ -953,7 +1046,7 @@ export const ManagementPage: React.FC = () => {
 
                 <button
                   type="submit"
-                  disabled={savingProd || uploadingImg}
+                  disabled={savingProd || uploadingNewImg}
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition disabled:opacity-60"
                 >
                   <Plus className="w-4 h-4" />
@@ -963,70 +1056,213 @@ export const ManagementPage: React.FC = () => {
             </form>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {products.map((prod) => (
-                <div
-                  key={prod.id}
-                  className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col justify-between gap-3"
-                >
-                  <div className="flex items-start gap-3">
-                    {prod.image_url ? (
-                      <img
-                        src={prod.image_url}
-                        alt={prod.name}
-                        className="w-16 h-16 rounded-xl object-cover bg-slate-100 shrink-0"
-                      />
-                    ) : (
-                      <div className="w-16 h-16 rounded-xl bg-slate-100 flex items-center justify-center text-xs text-slate-400 shrink-0">
-                        Sem foto
+              {products.map((prod) => {
+                const isEditing = editingProdId === prod.id
+
+                if (isEditing) {
+                  return (
+                    <form
+                      key={prod.id}
+                      onSubmit={(e) => handleSaveEditedProduct(e, prod)}
+                      className="bg-white border-2 border-slate-900 rounded-2xl p-4 space-y-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                          Editar Produto
+                        </span>
+                        <button
+                          type="button"
+                          onClick={cancelEditingProduct}
+                          aria-label="Cancelar edição"
+                          className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
                       </div>
-                    )}
-                    <div className="min-w-0">
-                      <span className="text-[11px] font-semibold text-amber-700">
-                        {prod.category}
-                      </span>
-                      <h3 className="font-bold text-slate-900 text-sm truncate">
-                        {prod.name}
-                      </h3>
-                      <p className="text-xs text-slate-500 line-clamp-2 mt-0.5">
-                        {prod.description || 'Sem descrição'}
-                      </p>
+
+                      <input
+                        type="text"
+                        required
+                        value={editProdName}
+                        onChange={(e) => setEditProdName(e.target.value)}
+                        placeholder="Nome da peça *"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <select
+                          value={editProdCat}
+                          onChange={(e) => setEditProdCat(e.target.value)}
+                          className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                        >
+                          {BRAND_CONFIG.categories
+                            .filter((c) => c !== 'Personalizados')
+                            .map((cat) => (
+                              <option key={cat} value={cat}>
+                                {cat}
+                              </option>
+                            ))}
+                        </select>
+
+                        <input
+                          type="text"
+                          value={editProdMat}
+                          onChange={(e) => setEditProdMat(e.target.value)}
+                          placeholder="Materiais / cores"
+                          className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer">
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>
+                              {uploadingEditImg ? 'A enviar...' : 'Carregar foto do PC'}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              disabled={uploadingEditImg}
+                              onChange={handleEditProductImageUpload}
+                              className="hidden"
+                            />
+                          </label>
+                          {editProdImg && (
+                            <button
+                              type="button"
+                              onClick={() => setEditProdImg('')}
+                              className="text-[11px] text-slate-500 hover:text-rose-600"
+                            >
+                              Sem foto
+                            </button>
+                          )}
+                        </div>
+
+                        <input
+                          type="text"
+                          value={editProdImg}
+                          onChange={(e) => setEditProdImg(e.target.value)}
+                          placeholder="URL da foto..."
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                        />
+                      </div>
+
+                      <input
+                        type="text"
+                        value={editProdDesc}
+                        onChange={(e) => setEditProdDesc(e.target.value)}
+                        placeholder="Descrição curta..."
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                      />
+
+                      <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={editProdActive}
+                          onChange={(e) => setEditProdActive(e.target.checked)}
+                          className="rounded border-slate-300"
+                        />
+                        <span>Visível no site público</span>
+                      </label>
+
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={cancelEditingProduct}
+                          className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={savingEditProd || uploadingEditImg}
+                          className="px-4 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-60"
+                        >
+                          {savingEditProd ? 'A gravar...' : 'Guardar alterações'}
+                        </button>
+                      </div>
+                    </form>
+                  )
+                }
+
+                return (
+                  <div
+                    key={prod.id}
+                    className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-3">
+                      {prod.image_url ? (
+                        <img
+                          src={prod.image_url}
+                          alt={prod.name}
+                          className="w-16 h-16 rounded-xl object-cover bg-slate-100 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-16 h-16 rounded-xl bg-slate-100 flex items-center justify-center text-xs text-slate-400 shrink-0">
+                          Sem foto
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <span className="text-[11px] font-semibold text-amber-700">
+                          {prod.category}
+                        </span>
+                        <h3 className="font-bold text-slate-900 text-sm truncate">
+                          {prod.name}
+                        </h3>
+                        <p className="text-xs text-slate-500 line-clamp-2 mt-0.5">
+                          {prod.description || 'Sem descrição'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-100 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleProductActive(prod)}
+                        className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg ${
+                          prod.active
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        {prod.active ? (
+                          <>
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Visível no site</span>
+                          </>
+                        ) : (
+                          <>
+                            <EyeOff className="w-3.5 h-3.5" />
+                            <span>Oculto</span>
+                          </>
+                        )}
+                      </button>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => startEditingProduct(prod)}
+                          aria-label="Editar produto"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Editar</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteProduct(prod)}
+                          aria-label="Apagar produto"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   </div>
-
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                    <button
-                      type="button"
-                      onClick={() => toggleProductActive(prod)}
-                      className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg ${
-                        prod.active
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-slate-100 text-slate-500'
-                      }`}
-                    >
-                      {prod.active ? (
-                        <>
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>Visível no site</span>
-                        </>
-                      ) : (
-                        <>
-                          <EyeOff className="w-3.5 h-3.5" />
-                          <span>Oculto</span>
-                        </>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteProduct(prod)}
-                      aria-label="Apagar produto"
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
         )}
