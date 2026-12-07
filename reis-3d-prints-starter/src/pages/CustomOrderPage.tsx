@@ -81,8 +81,7 @@ export const CustomOrderPage: React.FC = () => {
           description.trim(),
         ]
           .filter(Boolean)
-          .join('
-')
+          .join('\n')
 
         const { error: insertError } = await supabase.from('orders').insert({
           order_code: generatedCode,
