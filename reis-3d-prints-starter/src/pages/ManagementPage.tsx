@@ -128,13 +128,10 @@ export const ManagementPage: React.FC = () => {
   const [customSubcategories, setCustomSubcategories] = useState<string[]>([])
   const [toast, setToast] = useState<string | null>(null)
 
-  // New Product Form
+  // New Product Form (começa sem categorias pré-definidas)
   const [newProdName, setNewProdName] = useState('')
-  const [newProdCat, setNewProdCat] = useState(
-    BRAND_CONFIG.categories.filter((c) => c !== 'Personalizados')[0] ||
-      BRAND_CONFIG.categories[0]
-  )
-  const [creatingNewCat, setCreatingNewCat] = useState(false)
+  const [newProdCat, setNewProdCat] = useState('')
+  const [creatingNewCat, setCreatingNewCat] = useState(true)
   const [newCatInput, setNewCatInput] = useState('')
 
   const [newProdSubcat, setNewProdSubcat] = useState('')
@@ -152,7 +149,7 @@ export const ManagementPage: React.FC = () => {
   // Edit Product State
   const [editingProdId, setEditingProdId] = useState<string | null>(null)
   const [editProdName, setEditProdName] = useState('')
-  const [editProdCat, setEditProdCat] = useState(BRAND_CONFIG.categories[0])
+  const [editProdCat, setEditProdCat] = useState('')
   const [editingCreatingNewCat, setEditingCreatingNewCat] = useState(false)
   const [editNewCatInput, setEditNewCatInput] = useState('')
 
@@ -204,9 +201,9 @@ export const ManagementPage: React.FC = () => {
     setTimeout(() => setToast(null), 3200)
   }
 
+  // Categorias: começa do zero (apenas categorias criadas ou já existentes nos produtos)
   const categoryOptions = useMemo(() => {
-    const base = BRAND_CONFIG.categories.filter((c) => c !== 'Personalizados')
-    const set = new Set<string>(base)
+    const set = new Set<string>()
     customCategories.forEach((c) => {
       if (c.trim()) set.add(c.trim())
     })
@@ -215,8 +212,14 @@ export const ManagementPage: React.FC = () => {
         set.add(p.category.trim())
       }
     })
-    return Array.from(set)
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt'))
   }, [products, customCategories])
+
+  useEffect(() => {
+    if (categoryOptions.length > 0 && !newProdCat && !creatingNewCat) {
+      setNewProdCat(categoryOptions[0])
+    }
+  }, [categoryOptions, newProdCat, creatingNewCat])
 
   const getSubcategoryOptionsForCategory = (categoryName: string): string[] => {
     const set = new Set<string>()
@@ -377,12 +380,14 @@ export const ManagementPage: React.FC = () => {
     creatingNew: boolean,
     newInput: string
   ): string => {
-    if (creatingNew && newInput.trim()) {
+    if (creatingNew) {
       const clean = newInput.trim()
-      setCustomCategories((prev) => (prev.includes(clean) ? prev : [...prev, clean]))
-      return clean
+      if (clean) {
+        setCustomCategories((prev) => (prev.includes(clean) ? prev : [...prev, clean]))
+        return clean
+      }
     }
-    return selectedCat
+    return selectedCat.trim() || 'Geral'
   }
 
   const resolveFinalSubcategory = (
@@ -403,6 +408,10 @@ export const ManagementPage: React.FC = () => {
   const handleAddProduct = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newProdName.trim()) return
+    if (creatingNewCat && !newCatInput.trim()) {
+      showToast('Escreve o nome da categoria.')
+      return
+    }
     setSavingProd(true)
 
     const finalCategory = resolveFinalCategory(newProdCat, creatingNewCat, newCatInput)
@@ -1429,7 +1438,7 @@ export const ManagementPage: React.FC = () => {
                   className="px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
                 />
 
-                {/* Categoria: escolher existente ou adicionar nova */}
+                {/* Categoria: começa do zero e permite criar nova */}
                 <div className="space-y-1.5">
                   <select
                     value={creatingNewCat ? NEW_OPTION_VALUE : newProdCat}
@@ -1444,6 +1453,9 @@ export const ManagementPage: React.FC = () => {
                     }}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
                   >
+                    {categoryOptions.length === 0 && (
+                      <option value="">Sem categorias ainda</option>
+                    )}
                     {categoryOptions.map((cat) => (
                       <option key={cat} value={cat}>
                         {cat}
@@ -1458,13 +1470,13 @@ export const ManagementPage: React.FC = () => {
                       required
                       value={newCatInput}
                       onChange={(e) => setNewCatInput(e.target.value)}
-                      placeholder="Escreve a nova categoria..."
+                      placeholder="Escreve a categoria..."
                       className="w-full px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50/40 text-sm"
                     />
                   )}
                 </div>
 
-                {/* Subcategoria: escolher existente ou adicionar nova */}
+                {/* Subcategoria: começa do zero e permite criar nova */}
                 <div className="space-y-1.5">
                   <select
                     value={creatingNewSubcat ? NEW_OPTION_VALUE : newProdSubcat}
