@@ -41,6 +41,10 @@ const getProductSubcategory = (p: CatalogProduct): string => {
   return raw.trim()
 }
 
+const getProductCategory = (p: CatalogProduct): string => {
+  return (p.category || '').trim()
+}
+
 export const ProductsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams()
   const initialCat = searchParams.get('categoria') || 'Todos'
@@ -60,9 +64,7 @@ export const ProductsPage: React.FC = () => {
   useEffect(() => {
     const paramCat = searchParams.get('categoria')
     const paramSub = searchParams.get('subcategoria')
-    if (paramCat) {
-      setSelectedCategory(paramCat)
-    }
+    setSelectedCategory(paramCat || 'Todos')
     setSelectedSubcategory(paramSub || 'Todas')
   }, [searchParams])
 
@@ -85,16 +87,28 @@ export const ProductsPage: React.FC = () => {
     }
   }, [])
 
-  const categories = useMemo(
-    () => ['Todos', ...BRAND_CONFIG.categories.filter((c) => c !== 'Personalizados')],
-    []
-  )
+  // Categorias dinâmicas: apenas as que existem nos produtos atuais
+  const categories = useMemo(() => {
+    const set = new Set<string>()
+    products.forEach((p) => {
+      const cat = getProductCategory(p)
+      if (cat) set.add(cat)
+    })
+    return ['Todos', ...Array.from(set).sort((a, b) => a.localeCompare(b, 'pt'))]
+  }, [products])
+
+  // Se uma categoria do URL já não existir nos produtos, volta para "Todos"
+  useEffect(() => {
+    if (selectedCategory !== 'Todos' && !categories.includes(selectedCategory)) {
+      setSelectedCategory('Todos')
+    }
+  }, [categories, selectedCategory])
 
   const availableSubcategories = useMemo(() => {
     const pool =
       selectedCategory === 'Todos'
         ? products
-        : products.filter((p) => p.category === selectedCategory)
+        : products.filter((p) => getProductCategory(p) === selectedCategory)
 
     const set = new Set<string>()
     pool.forEach((p) => {
@@ -116,7 +130,8 @@ export const ProductsPage: React.FC = () => {
 
   const filtered = useMemo(() => {
     return products.filter((p) => {
-      const matchesCat = selectedCategory === 'Todos' || p.category === selectedCategory
+      const cat = getProductCategory(p)
+      const matchesCat = selectedCategory === 'Todos' || cat === selectedCategory
       const sub = getProductSubcategory(p)
       const matchesSub =
         selectedSubcategory === 'Todas' || sub === selectedSubcategory
@@ -126,6 +141,7 @@ export const ProductsPage: React.FC = () => {
         p.name.toLowerCase().includes(q) ||
         (p.description || '').toLowerCase().includes(q) ||
         (p.materials_colors || '').toLowerCase().includes(q) ||
+        cat.toLowerCase().includes(q) ||
         sub.toLowerCase().includes(q)
       return matchesCat && matchesSub && matchesQuery
     })
