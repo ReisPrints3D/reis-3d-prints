@@ -10,6 +10,7 @@ import {
   Kanban,
   LayoutDashboard,
   Lock,
+  Newspaper,
   Package,
   Pencil,
   Plus,
@@ -32,7 +33,45 @@ import {
 import { BRAND_CONFIG, DEMO_ORDERS, DEMO_PRODUCTS } from '../lib/contacts'
 import { Logo } from '../components/Logo'
 
-type ActiveTab = 'dashboard' | 'orders' | 'kanban' | 'products'
+type ActiveTab = 'dashboard' | 'orders' | 'kanban' | 'products' | 'news'
+
+interface CatalogProduct extends Product {
+  subcategory?: string | null
+  sub_category?: string | null
+}
+
+interface NewsItem {
+  id: string
+  title: string
+  summary: string
+  tag?: string | null
+  image_url?: string | null
+  active: boolean
+  created_at?: string
+}
+
+const DEMO_NEWS: NewsItem[] = [
+  {
+    id: 'demo-news-1',
+    title: 'Novos filamentos PLA Matte e Silk disponíveis',
+    summary:
+      'Já podes pedir peças decorativas, suportes e brindes com novos acabamentos mate e brilho acetinado.',
+    tag: 'Novidade',
+    image_url: null,
+    active: true,
+    created_at: new Date().toISOString(),
+  },
+  {
+    id: 'demo-news-2',
+    title: 'Peças personalizadas sob orçamento',
+    summary:
+      'Tens uma ideia, medida específica ou protótipo? Envia os detalhes e preparamos o orçamento sem compromisso.',
+    tag: 'Personalizados',
+    image_url: null,
+    active: true,
+    created_at: new Date().toISOString(),
+  },
+]
 
 const EXPECTED_PIN = import.meta.env.VITE_GESTAO_PIN || 'r3dp2026'
 
@@ -45,13 +84,18 @@ export const ManagementPage: React.FC = () => {
 
   const [tab, setTab] = useState<ActiveTab>('dashboard')
   const [search, setSearch] = useState('')
-  const [products, setProducts] = useState<Product[]>(DEMO_PRODUCTS)
+  const [products, setProducts] = useState<CatalogProduct[]>(DEMO_PRODUCTS)
   const [orders, setOrders] = useState<Order[]>(DEMO_ORDERS)
+  const [newsList, setNewsList] = useState<NewsItem[]>(DEMO_NEWS)
   const [toast, setToast] = useState<string | null>(null)
 
   // New Product Form
   const [newProdName, setNewProdName] = useState('')
-  const [newProdCat, setNewProdCat] = useState(BRAND_CONFIG.categories[0])
+  const [newProdCat, setNewProdCat] = useState(
+    BRAND_CONFIG.categories.filter((c) => c !== 'Personalizados')[0] ||
+      BRAND_CONFIG.categories[0]
+  )
+  const [newProdSubcat, setNewProdSubcat] = useState('')
   const [newProdDesc, setNewProdDesc] = useState('')
   const [newProdMat, setNewProdMat] = useState('PLA+ · Várias cores')
   const [newProdImg, setNewProdImg] = useState('')
@@ -63,12 +107,32 @@ export const ManagementPage: React.FC = () => {
   const [editingProdId, setEditingProdId] = useState<string | null>(null)
   const [editProdName, setEditProdName] = useState('')
   const [editProdCat, setEditProdCat] = useState(BRAND_CONFIG.categories[0])
+  const [editProdSubcat, setEditProdSubcat] = useState('')
   const [editProdMat, setEditProdMat] = useState('')
   const [editProdImg, setEditProdImg] = useState('')
   const [editProdDesc, setEditProdDesc] = useState('')
   const [editProdActive, setEditProdActive] = useState(true)
   const [savingEditProd, setSavingEditProd] = useState(false)
   const [uploadingEditImg, setUploadingEditImg] = useState(false)
+
+  // New News Form
+  const [newNewsTitle, setNewNewsTitle] = useState('')
+  const [newNewsTag, setNewNewsTag] = useState('Novidade')
+  const [newNewsSummary, setNewNewsSummary] = useState('')
+  const [newNewsImg, setNewNewsImg] = useState('')
+  const [newNewsActive, setNewNewsActive] = useState(true)
+  const [savingNews, setSavingNews] = useState(false)
+  const [uploadingNewsImg, setUploadingNewsImg] = useState(false)
+
+  // Edit News State
+  const [editingNewsId, setEditingNewsId] = useState<string | null>(null)
+  const [editNewsTitle, setEditNewsTitle] = useState('')
+  const [editNewsTag, setEditNewsTag] = useState('')
+  const [editNewsSummary, setEditNewsSummary] = useState('')
+  const [editNewsImg, setEditNewsImg] = useState('')
+  const [editNewsActive, setEditNewsActive] = useState(true)
+  const [savingEditNews, setSavingEditNews] = useState(false)
+  const [uploadingEditNewsImg, setUploadingEditNewsImg] = useState(false)
 
   // New Order Form
   const [showNewOrder, setShowNewOrder] = useState(false)
@@ -89,11 +153,12 @@ export const ManagementPage: React.FC = () => {
 
   const refreshData = async () => {
     if (!isSupabaseConfigured || !supabase) return
-    const [{ data: pData }, { data: oData }] = await Promise.all([
+    const [{ data: pData }, { data: oData }, { data: nData }] = await Promise.all([
       supabase.from('products').select('*').order('created_at', { ascending: false }),
       supabase.from('orders').select('*').order('created_at', { ascending: false }),
+      supabase.from('news').select('*').order('created_at', { ascending: false }),
     ])
-    if (pData && pData.length > 0) setProducts(pData as Product[])
+    if (pData && pData.length > 0) setProducts(pData as CatalogProduct[])
     if (oData && oData.length > 0) {
       setOrders(
         (oData as any[]).map((row) => ({
@@ -103,6 +168,9 @@ export const ManagementPage: React.FC = () => {
           cost_amount: Number(row.cost_amount || 0),
         }))
       )
+    }
+    if (nData && nData.length > 0) {
+      setNewsList(nData as NewsItem[])
     }
   }
 
@@ -145,7 +213,10 @@ export const ManagementPage: React.FC = () => {
     }
   }, [orders])
 
-  const uploadImageToBucket = async (file: File): Promise<string | null> => {
+  const uploadImageToBucket = async (
+    file: File,
+    folder: 'produtos' | 'noticias'
+  ): Promise<string | null> => {
     if (!file.type.startsWith('image/')) {
       showToast('Escolhe um ficheiro de imagem válido (JPG, PNG, WEBP...)')
       return null
@@ -157,7 +228,7 @@ export const ManagementPage: React.FC = () => {
 
     const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg'
     const safeName = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
-    const filePath = `produtos/${safeName}`
+    const filePath = `${folder}/${safeName}`
 
     const { error: uploadError } = await supabase.storage
       .from('r3dp-media')
@@ -172,12 +243,13 @@ export const ManagementPage: React.FC = () => {
     return data.publicUrl
   }
 
+  // Product Image Handlers
   const handleNewProductImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
     setUploadingNewImg(true)
     try {
-      const url = await uploadImageToBucket(file)
+      const url = await uploadImageToBucket(file, 'produtos')
       if (url) {
         setNewProdImg(url)
         showToast('Imagem carregada para o Storage!')
@@ -195,7 +267,7 @@ export const ManagementPage: React.FC = () => {
     if (!file) return
     setUploadingEditImg(true)
     try {
-      const url = await uploadImageToBucket(file)
+      const url = await uploadImageToBucket(file, 'produtos')
       if (url) {
         setEditProdImg(url)
         showToast('Nova imagem carregada para o Storage!')
@@ -208,14 +280,17 @@ export const ManagementPage: React.FC = () => {
     }
   }
 
+  // Product CRUD
   const handleAddProduct = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newProdName.trim()) return
     setSavingProd(true)
 
-    const payload = {
+    const subcatValue = newProdSubcat.trim() || null
+    const payload: Record<string, any> = {
       name: newProdName.trim(),
       category: newProdCat,
+      subcategory: subcatValue,
       description: newProdDesc.trim() || null,
       materials_colors: newProdMat.trim() || null,
       image_url: newProdImg.trim() || null,
@@ -225,18 +300,36 @@ export const ManagementPage: React.FC = () => {
 
     try {
       if (isSupabaseConfigured && supabase) {
-        const { data, error } = await supabase
+        let { data, error } = await supabase
           .from('products')
           .insert(payload)
           .select()
           .single()
+
+        // Fallback caso a coluna subcategory não exista ainda na tabela products
+        if (error && error.message?.toLowerCase().includes('subcategory')) {
+          const { subcategory: _omit, ...withoutSub } = payload
+          const retry = await supabase
+            .from('products')
+            .insert(withoutSub)
+            .select()
+            .single()
+          data = retry.data
+          error = retry.error
+        }
+
         if (error) throw error
-        if (data) setProducts((prev) => [data as Product, ...prev])
+        if (data) {
+          setProducts((prev) => [
+            { ...(data as CatalogProduct), subcategory: subcatValue },
+            ...prev,
+          ])
+        }
       } else {
         setProducts((prev) => [
           {
             id: `local-${Date.now()}`,
-            ...payload,
+            ...(payload as CatalogProduct),
             created_at: new Date().toISOString(),
           },
           ...prev,
@@ -244,6 +337,7 @@ export const ManagementPage: React.FC = () => {
       }
 
       setNewProdName('')
+      setNewProdSubcat('')
       setNewProdDesc('')
       setNewProdImg('')
       showToast('Produto guardado e sincronizado com o site!')
@@ -254,10 +348,11 @@ export const ManagementPage: React.FC = () => {
     }
   }
 
-  const startEditingProduct = (prod: Product) => {
+  const startEditingProduct = (prod: CatalogProduct) => {
     setEditingProdId(prod.id)
     setEditProdName(prod.name)
     setEditProdCat(prod.category)
+    setEditProdSubcat(prod.subcategory || prod.sub_category || '')
     setEditProdMat(prod.materials_colors || '')
     setEditProdImg(prod.image_url || '')
     setEditProdDesc(prod.description || '')
@@ -267,19 +362,22 @@ export const ManagementPage: React.FC = () => {
   const cancelEditingProduct = () => {
     setEditingProdId(null)
     setEditProdName('')
+    setEditProdSubcat('')
     setEditProdMat('')
     setEditProdImg('')
     setEditProdDesc('')
   }
 
-  const handleSaveEditedProduct = async (e: React.FormEvent, prod: Product) => {
+  const handleSaveEditedProduct = async (e: React.FormEvent, prod: CatalogProduct) => {
     e.preventDefault()
     if (!editProdName.trim()) return
     setSavingEditProd(true)
 
-    const updatedFields = {
+    const subcatValue = editProdSubcat.trim() || null
+    const updatedFields: Record<string, any> = {
       name: editProdName.trim(),
       category: editProdCat,
+      subcategory: subcatValue,
       materials_colors: editProdMat.trim() || null,
       image_url: editProdImg.trim() || null,
       description: editProdDesc.trim() || null,
@@ -287,16 +385,41 @@ export const ManagementPage: React.FC = () => {
     }
 
     try {
-      if (isSupabaseConfigured && supabase && !prod.id.startsWith('demo-') && !prod.id.startsWith('local-')) {
-        const { data, error } = await supabase
+      if (
+        isSupabaseConfigured &&
+        supabase &&
+        !prod.id.startsWith('demo-') &&
+        !prod.id.startsWith('local-')
+      ) {
+        let { data, error } = await supabase
           .from('products')
           .update(updatedFields)
           .eq('id', prod.id)
           .select()
           .single()
+
+        if (error && error.message?.toLowerCase().includes('subcategory')) {
+          const { subcategory: _omit, ...withoutSub } = updatedFields
+          const retry = await supabase
+            .from('products')
+            .update(withoutSub)
+            .eq('id', prod.id)
+            .select()
+            .single()
+          data = retry.data
+          error = retry.error
+        }
+
         if (error) throw error
         setProducts((prev) =>
-          prev.map((p) => (p.id === prod.id ? ((data as Product) || { ...p, ...updatedFields }) : p))
+          prev.map((p) =>
+            p.id === prod.id
+              ? ({
+                  ...(data || p),
+                  ...updatedFields,
+                } as CatalogProduct)
+              : p
+          )
         )
       } else {
         setProducts((prev) =>
@@ -312,26 +435,224 @@ export const ManagementPage: React.FC = () => {
     }
   }
 
-  const toggleProductActive = async (prod: Product) => {
+  const toggleProductActive = async (prod: CatalogProduct) => {
     const nextState = !prod.active
     setProducts((prev) =>
       prev.map((p) => (p.id === prod.id ? { ...p, active: nextState } : p))
     )
-    if (isSupabaseConfigured && supabase && !prod.id.startsWith('demo-') && !prod.id.startsWith('local-')) {
+    if (
+      isSupabaseConfigured &&
+      supabase &&
+      !prod.id.startsWith('demo-') &&
+      !prod.id.startsWith('local-')
+    ) {
       await supabase.from('products').update({ active: nextState }).eq('id', prod.id)
     }
     showToast(nextState ? 'Produto visível no site' : 'Produto ocultado do site')
   }
 
-  const handleDeleteProduct = async (prod: Product) => {
+  const handleDeleteProduct = async (prod: CatalogProduct) => {
     setProducts((prev) => prev.filter((p) => p.id !== prod.id))
     if (editingProdId === prod.id) setEditingProdId(null)
-    if (isSupabaseConfigured && supabase && !prod.id.startsWith('demo-') && !prod.id.startsWith('local-')) {
+    if (
+      isSupabaseConfigured &&
+      supabase &&
+      !prod.id.startsWith('demo-') &&
+      !prod.id.startsWith('local-')
+    ) {
       await supabase.from('products').delete().eq('id', prod.id)
     }
     showToast('Produto removido')
   }
 
+  // News Image & CRUD Handlers
+  const handleNewNewsImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setUploadingNewsImg(true)
+    try {
+      const url = await uploadImageToBucket(file, 'noticias')
+      if (url) {
+        setNewNewsImg(url)
+        showToast('Imagem da notícia carregada!')
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Erro ao carregar imagem')
+    } finally {
+      setUploadingNewsImg(false)
+      e.target.value = ''
+    }
+  }
+
+  const handleEditNewsImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setUploadingEditNewsImg(true)
+    try {
+      const url = await uploadImageToBucket(file, 'noticias')
+      if (url) {
+        setEditNewsImg(url)
+        showToast('Nova imagem da notícia carregada!')
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Erro ao carregar imagem')
+    } finally {
+      setUploadingEditNewsImg(false)
+      e.target.value = ''
+    }
+  }
+
+  const handleAddNews = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!newNewsTitle.trim() || !newNewsSummary.trim()) return
+    setSavingNews(true)
+
+    const payload = {
+      title: newNewsTitle.trim(),
+      tag: newNewsTag.trim() || 'Novidade',
+      summary: newNewsSummary.trim(),
+      image_url: newNewsImg.trim() || null,
+      active: newNewsActive,
+    }
+
+    try {
+      if (isSupabaseConfigured && supabase) {
+        const { data, error } = await supabase
+          .from('news')
+          .insert(payload)
+          .select()
+          .single()
+        if (!error && data) {
+          setNewsList((prev) => [data as NewsItem, ...prev])
+        } else {
+          setNewsList((prev) => [
+            {
+              id: `local-news-${Date.now()}`,
+              ...payload,
+              created_at: new Date().toISOString(),
+            },
+            ...prev,
+          ])
+        }
+      } else {
+        setNewsList((prev) => [
+          {
+            id: `local-news-${Date.now()}`,
+            ...payload,
+            created_at: new Date().toISOString(),
+          },
+          ...prev,
+        ])
+      }
+
+      setNewNewsTitle('')
+      setNewNewsSummary('')
+      setNewNewsImg('')
+      showToast('Notícia adicionada!')
+    } catch (err: any) {
+      showToast(err?.message || 'Erro ao guardar notícia')
+    } finally {
+      setSavingNews(false)
+    }
+  }
+
+  const startEditingNews = (item: NewsItem) => {
+    setEditingNewsId(item.id)
+    setEditNewsTitle(item.title)
+    setEditNewsTag(item.tag || 'Novidade')
+    setEditNewsSummary(item.summary)
+    setEditNewsImg(item.image_url || '')
+    setEditNewsActive(Boolean(item.active))
+  }
+
+  const cancelEditingNews = () => {
+    setEditingNewsId(null)
+    setEditNewsTitle('')
+    setEditNewsTag('')
+    setEditNewsSummary('')
+    setEditNewsImg('')
+  }
+
+  const handleSaveEditedNews = async (e: React.FormEvent, item: NewsItem) => {
+    e.preventDefault()
+    if (!editNewsTitle.trim() || !editNewsSummary.trim()) return
+    setSavingEditNews(true)
+
+    const updatedFields = {
+      title: editNewsTitle.trim(),
+      tag: editNewsTag.trim() || 'Novidade',
+      summary: editNewsSummary.trim(),
+      image_url: editNewsImg.trim() || null,
+      active: editNewsActive,
+    }
+
+    try {
+      if (
+        isSupabaseConfigured &&
+        supabase &&
+        !item.id.startsWith('demo-news-') &&
+        !item.id.startsWith('local-news-')
+      ) {
+        const { data, error } = await supabase
+          .from('news')
+          .update(updatedFields)
+          .eq('id', item.id)
+          .select()
+          .single()
+        if (!error && data) {
+          setNewsList((prev) =>
+            prev.map((n) => (n.id === item.id ? (data as NewsItem) : n))
+          )
+        } else {
+          setNewsList((prev) =>
+            prev.map((n) => (n.id === item.id ? { ...n, ...updatedFields } : n))
+          )
+        }
+      } else {
+        setNewsList((prev) =>
+          prev.map((n) => (n.id === item.id ? { ...n, ...updatedFields } : n))
+        )
+      }
+      setEditingNewsId(null)
+      showToast('Notícia atualizada!')
+    } catch (err: any) {
+      showToast(err?.message || 'Erro ao atualizar notícia')
+    } finally {
+      setSavingEditNews(false)
+    }
+  }
+
+  const toggleNewsActive = async (item: NewsItem) => {
+    const nextState = !item.active
+    setNewsList((prev) =>
+      prev.map((n) => (n.id === item.id ? { ...n, active: nextState } : n))
+    )
+    if (
+      isSupabaseConfigured &&
+      supabase &&
+      !item.id.startsWith('demo-news-') &&
+      !item.id.startsWith('local-news-')
+    ) {
+      await supabase.from('news').update({ active: nextState }).eq('id', item.id)
+    }
+    showToast(nextState ? 'Notícia ativa na Página Inicial' : 'Notícia ocultada')
+  }
+
+  const handleDeleteNews = async (item: NewsItem) => {
+    setNewsList((prev) => prev.filter((n) => n.id !== item.id))
+    if (editingNewsId === item.id) setEditingNewsId(null)
+    if (
+      isSupabaseConfigured &&
+      supabase &&
+      !item.id.startsWith('demo-news-') &&
+      !item.id.startsWith('local-news-')
+    ) {
+      await supabase.from('news').delete().eq('id', item.id)
+    }
+    showToast('Notícia removida')
+  }
+
+  // Orders Handlers
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!ordCustomer.trim() || !ordContact.trim()) return
@@ -498,12 +819,13 @@ export const ManagementPage: React.FC = () => {
             Operação R3DP
           </div>
 
-          <nav className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-1 gap-1.5">
+          <nav className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-1 gap-1.5">
             {[
               { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
               { id: 'orders', label: 'Encomendas', icon: ClipboardList },
               { id: 'kanban', label: 'Quadro Kanban', icon: Kanban },
               { id: 'products', label: 'Produtos (Site)', icon: Package },
+              { id: 'news', label: 'Notícias (Home)', icon: Newspaper },
             ].map((item) => {
               const Icon = item.icon
               const isActive = tab === item.id
@@ -654,7 +976,7 @@ export const ManagementPage: React.FC = () => {
             <div className="flex items-center justify-between">
               <div>
                 <h1 className="font-display text-2xl font-bold text-slate-900">
-                  Encomendas & Pedidos Personalizados
+                  Encomendas &amp; Pedidos Personalizados
                 </h1>
                 <p className="text-sm text-slate-500">
                   Inclui pedidos submetidos no formulário do site público.
@@ -944,7 +1266,7 @@ export const ManagementPage: React.FC = () => {
                 Adicionar novo produto
               </h2>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <input
                   type="text"
                   required
@@ -970,6 +1292,14 @@ export const ManagementPage: React.FC = () => {
 
                 <input
                   type="text"
+                  value={newProdSubcat}
+                  onChange={(e) => setNewProdSubcat(e.target.value)}
+                  placeholder="Subcategoria (opcional)"
+                  className="px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                />
+
+                <input
+                  type="text"
                   value={newProdMat}
                   onChange={(e) => setNewProdMat(e.target.value)}
                   placeholder="Materiais / cores (ex: PLA Branco)"
@@ -983,7 +1313,9 @@ export const ManagementPage: React.FC = () => {
                     <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer transition">
                       <Upload className="w-3.5 h-3.5" />
                       <span>
-                        {uploadingNewImg ? 'A enviar foto...' : 'Escolher imagem do PC/telemóvel'}
+                        {uploadingNewImg
+                          ? 'A enviar foto...'
+                          : 'Escolher imagem do PC/telemóvel'}
                       </span>
                       <input
                         type="file"
@@ -1058,6 +1390,7 @@ export const ManagementPage: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {products.map((prod) => {
                 const isEditing = editingProdId === prod.id
+                const subcatLabel = prod.subcategory || prod.sub_category || ''
 
                 if (isEditing) {
                   return (
@@ -1106,12 +1439,20 @@ export const ManagementPage: React.FC = () => {
 
                         <input
                           type="text"
-                          value={editProdMat}
-                          onChange={(e) => setEditProdMat(e.target.value)}
-                          placeholder="Materiais / cores"
+                          value={editProdSubcat}
+                          onChange={(e) => setEditProdSubcat(e.target.value)}
+                          placeholder="Subcategoria"
                           className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
                         />
                       </div>
+
+                      <input
+                        type="text"
+                        value={editProdMat}
+                        onChange={(e) => setEditProdMat(e.target.value)}
+                        placeholder="Materiais / cores"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                      />
 
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
@@ -1206,6 +1547,7 @@ export const ManagementPage: React.FC = () => {
                       <div className="min-w-0">
                         <span className="text-[11px] font-semibold text-amber-700">
                           {prod.category}
+                          {subcatLabel ? ` · ${subcatLabel}` : ''}
                         </span>
                         <h3 className="font-bold text-slate-900 text-sm truncate">
                           {prod.name}
@@ -1254,6 +1596,313 @@ export const ManagementPage: React.FC = () => {
                           type="button"
                           onClick={() => handleDeleteProduct(prod)}
                           aria-label="Apagar produto"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 5: NEWS (HOME) */}
+        {tab === 'news' && (
+          <div className="space-y-6">
+            <div>
+              <h1 className="font-display text-2xl font-bold text-slate-900">
+                Notícias da Página Inicial
+              </h1>
+              <p className="text-sm text-slate-500">
+                Cria, edita ou oculta novidades e avisos apresentados na Página Inicial.
+              </p>
+            </div>
+
+            <form
+              onSubmit={handleAddNews}
+              className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4"
+            >
+              <h2 className="font-display text-base font-bold text-slate-900">
+                Nova notícia / aviso
+              </h2>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <input
+                  type="text"
+                  required
+                  value={newNewsTitle}
+                  onChange={(e) => setNewNewsTitle(e.target.value)}
+                  placeholder="Título da notícia *"
+                  className="sm:col-span-2 px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                />
+
+                <input
+                  type="text"
+                  value={newNewsTag}
+                  onChange={(e) => setNewNewsTag(e.target.value)}
+                  placeholder="Etiqueta (ex: Novidade, Promoção)"
+                  className="px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer transition">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>
+                        {uploadingNewsImg ? 'A enviar foto...' : 'Carregar imagem do PC'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadingNewsImg}
+                        onChange={handleNewNewsImageUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    {newNewsImg && (
+                      <button
+                        type="button"
+                        onClick={() => setNewNewsImg('')}
+                        className="text-xs font-medium text-slate-500 hover:text-rose-600"
+                      >
+                        Remover foto
+                      </button>
+                    )}
+                  </div>
+
+                  <input
+                    type="text"
+                    value={newNewsImg}
+                    onChange={(e) => setNewNewsImg(e.target.value)}
+                    placeholder="URL da imagem (opcional)"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <textarea
+                  rows={2}
+                  required
+                  value={newNewsSummary}
+                  onChange={(e) => setNewNewsSummary(e.target.value)}
+                  placeholder="Resumo ou mensagem que aparece na Página Inicial *"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newNewsActive}
+                    onChange={(e) => setNewNewsActive(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  <span>Publicar na Página Inicial</span>
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={savingNews || uploadingNewsImg}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition disabled:opacity-60"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{savingNews ? 'A guardar...' : 'Guardar Notícia'}</span>
+                </button>
+              </div>
+            </form>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {newsList.map((item) => {
+                const isEditing = editingNewsId === item.id
+
+                if (isEditing) {
+                  return (
+                    <form
+                      key={item.id}
+                      onSubmit={(e) => handleSaveEditedNews(e, item)}
+                      className="bg-white border-2 border-slate-900 rounded-2xl p-4 space-y-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                          Editar Notícia
+                        </span>
+                        <button
+                          type="button"
+                          onClick={cancelEditingNews}
+                          aria-label="Cancelar edição da notícia"
+                          className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          required
+                          value={editNewsTitle}
+                          onChange={(e) => setEditNewsTitle(e.target.value)}
+                          placeholder="Título *"
+                          className="sm:col-span-2 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                        <input
+                          type="text"
+                          value={editNewsTag}
+                          onChange={(e) => setEditNewsTag(e.target.value)}
+                          placeholder="Etiqueta"
+                          className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                        />
+                      </div>
+
+                      <textarea
+                        rows={2}
+                        required
+                        value={editNewsSummary}
+                        onChange={(e) => setEditNewsSummary(e.target.value)}
+                        placeholder="Resumo *"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                      />
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer">
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>
+                              {uploadingEditNewsImg
+                                ? 'A enviar...'
+                                : 'Carregar foto do PC'}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              disabled={uploadingEditNewsImg}
+                              onChange={handleEditNewsImageUpload}
+                              className="hidden"
+                            />
+                          </label>
+                          {editNewsImg && (
+                            <button
+                              type="button"
+                              onClick={() => setEditNewsImg('')}
+                              className="text-[11px] text-slate-500 hover:text-rose-600"
+                            >
+                              Sem foto
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          value={editNewsImg}
+                          onChange={(e) => setEditNewsImg(e.target.value)}
+                          placeholder="URL da imagem..."
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                        />
+                      </div>
+
+                      <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={editNewsActive}
+                          onChange={(e) => setEditNewsActive(e.target.checked)}
+                          className="rounded border-slate-300"
+                        />
+                        <span>Visível na Página Inicial</span>
+                      </label>
+
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={cancelEditingNews}
+                          className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={savingEditNews || uploadingEditNewsImg}
+                          className="px-4 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-60"
+                        >
+                          {savingEditNews ? 'A gravar...' : 'Guardar alterações'}
+                        </button>
+                      </div>
+                    </form>
+                  )
+                }
+
+                return (
+                  <div
+                    key={item.id}
+                    className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-full">
+                          {item.tag || 'Novidade'}
+                        </span>
+                        <span
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                            item.active
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {item.active ? 'Ativa' : 'Oculta'}
+                        </span>
+                      </div>
+
+                      {item.image_url && (
+                        <img
+                          src={item.image_url}
+                          alt={item.title}
+                          className="w-full h-32 rounded-xl object-cover bg-slate-100"
+                        />
+                      )}
+
+                      <h3 className="font-bold text-slate-900 text-sm">{item.title}</h3>
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        {item.summary}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-100 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleNewsActive(item)}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      >
+                        {item.active ? (
+                          <>
+                            <EyeOff className="w-3.5 h-3.5" />
+                            <span>Ocultar</span>
+                          </>
+                        ) : (
+                          <>
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Mostrar</span>
+                          </>
+                        )}
+                      </button>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => startEditingNews(item)}
+                          aria-label="Editar notícia"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Editar</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteNews(item)}
+                          aria-label="Apagar notícia"
                           className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
                         >
                           <Trash2 className="w-4 h-4" />
