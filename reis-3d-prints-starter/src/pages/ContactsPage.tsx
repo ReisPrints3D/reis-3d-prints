@@ -73,9 +73,7 @@ export const ContactsPage: React.FC = () => {
         <a
           href={buildMailtoLink(
             'Contacto — Reis 3D Prints',
-            'Olá Reis 3D Prints,
-
-Gostaria de obter mais informações sobre: '
+            'Olá Reis 3D Prints,\n\nGostaria de obter mais informações sobre: '
           )}
           className="bg-white border border-slate-200 hover:border-amber-400 rounded-2xl p-6 space-y-3 transition group"
         >
