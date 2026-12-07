@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
+  AlertTriangle,
   ArrowLeft,
   Building2,
   Calculator,
@@ -9,12 +10,15 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  Copy,
+  CreditCard,
   Eye,
   EyeOff,
   ExternalLink,
   Kanban,
   LayoutDashboard,
   Lock,
+  MessageSquareText,
   Newspaper,
   Package,
   Palette,
@@ -22,6 +26,7 @@ import {
   Plus,
   Search,
   ShoppingCart,
+  Store,
   Trash2,
   TrendingUp,
   Upload,
@@ -56,6 +61,7 @@ type ActiveTab =
   | 'news'
 
 type ProductsSubView = 'list' | 'create'
+type OrdersStatusFilter = 'pending' | 'finished' | 'all'
 
 interface CatalogProduct extends Product {
   subcategory?: string | null
@@ -85,6 +91,15 @@ interface SupplierItem {
   notes?: string | null
 }
 
+interface PurchaseLineItem {
+  id: string
+  label: string
+  material?: string
+  color?: string
+  spools: number
+  unitPrice: number
+}
+
 interface PurchaseItem {
   id: string
   supplierName: string
@@ -92,6 +107,23 @@ interface PurchaseItem {
   amount: number
   date: string
   status: 'Pendente' | 'Concluída'
+  lines?: PurchaseLineItem[]
+}
+
+interface FairSaleItem {
+  id: string
+  fairTitle: string
+  date: string
+  totalSold: number
+  fairCost: number
+  notes?: string
+}
+
+interface PaymentSettings {
+  mbway: string
+  iban: string
+  holder: string
+  defaultNote: string
 }
 
 interface NewsItem {
@@ -129,6 +161,15 @@ const INITIAL_COLORS = [
 
 const LS_MATERIALS_KEY = 'r3dp_materials_list_v1'
 const LS_COLORS_KEY = 'r3dp_colors_list_v1'
+const LS_PAYMENT_KEY = 'r3dp_payment_settings_v1'
+const LS_FAIR_SALES_KEY = 'r3dp_fair_sales_v1'
+
+const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
+  mbway: '',
+  iban: '',
+  holder: 'Reis 3D Prints',
+  defaultNote: 'Pagamento por MBWay ou transferência antes do envio/entrega.',
+}
 
 const DEMO_CUSTOMERS: CustomerItem[] = [
   {
@@ -175,6 +216,12 @@ const DEMO_PURCHASES: PurchaseItem[] = [
     amount: 68.0,
     date: '2026-12-03',
     status: 'Concluída',
+    lines: [
+      { id: 'l-1', label: 'Bobina PLA+ Preto', material: 'PLA+', color: 'Preto', spools: 1, unitPrice: 17 },
+      { id: 'l-2', label: 'Bobina PLA+ Branco', material: 'PLA+', color: 'Branco', spools: 1, unitPrice: 17 },
+      { id: 'l-3', label: 'Bobina PLA+ Cinza', material: 'PLA+', color: 'Cinza', spools: 1, unitPrice: 17 },
+      { id: 'l-4', label: 'Bobina PLA+ Azul', material: 'PLA+', color: 'Azul Escuro', spools: 1, unitPrice: 17 },
+    ],
   },
 ]
 
@@ -197,6 +244,9 @@ const getProductSubcat = (p: CatalogProduct): string =>
   (p.subcategory || p.sub_category || '').trim()
 
 const isProductActive = (p: CatalogProduct): boolean => p.active !== false
+
+const isOrderFinished = (o: Order): boolean =>
+  o.order_status === 'Terminada' || o.kanban_stage === ('Pronto' as KanbanStage)
 
 const splitMaterialAndColors = (raw?: string | null): { material: string; colors: string } => {
   const value = (raw || '').trim()
@@ -294,6 +344,27 @@ const loadSavedStringArray = (key: string, fallback: string[]): string[] => {
   return fallback
 }
 
+const loadSavedJson = <T,>(key: string, fallback: T): T => {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return fallback
+    return { ...fallback, ...JSON.parse(raw) }
+  } catch {
+    return fallback
+  }
+}
+
+const loadSavedArray = <T,>(key: string, fallback: T[]): T[] => {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return fallback
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : fallback
+  } catch {
+    return fallback
+  }
+}
+
 export const ManagementPage: React.FC = () => {
   const [unlocked, setUnlocked] = useState<boolean>(() => {
     return sessionStorage.getItem('r3dp_gestao_ok') === '1'
@@ -313,7 +384,34 @@ export const ManagementPage: React.FC = () => {
   const [customSubcategories, setCustomSubcategories] = useState<string[]>([])
   const [toast, setToast] = useState<string | null>(null)
 
-  // Materiais & Cores (persistidos no Supabase + localStorage)
+  // Filtro Pendentes vs Finalizadas nas Encomendas
+  const [ordersStatusFilter, setOrdersStatusFilter] = useState<OrdersStatusFilter>('pending')
+
+  // Mensagens prontas por encomenda
+  const [msgModalOrder, setMsgModalOrder] = useState<Order | null>(null)
+  const [msgTemplate, setMsgTemplate] = useState<'quote' | 'payment' | 'ready'>('quote')
+
+  // Dados de pagamento (MBWay / IBAN)
+  const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(() =>
+    loadSavedJson<PaymentSettings>(LS_PAYMENT_KEY, DEFAULT_PAYMENT_SETTINGS)
+  )
+
+  // Registo rápido de vendas em feira
+  const [fairSales, setFairSales] = useState<FairSaleItem[]>(() =>
+    loadSavedArray<FairSaleItem>(LS_FAIR_SALES_KEY, [])
+  )
+  const [quickFairTitle, setQuickFairTitle] = useState('')
+  const [quickFairDate, setQuickFairDate] = useState('2026-12-07')
+  const [quickFairTotal, setQuickFairTotal] = useState('')
+  const [quickFairCost, setQuickFairCost] = useState('0')
+  const [quickFairNotes, setQuickFairNotes] = useState('')
+  const [editingFairSaleId, setEditingFairSaleId] = useState<string | null>(null)
+  const [editFairSaleTitle, setEditFairSaleTitle] = useState('')
+  const [editFairSaleTotal, setEditFairSaleTotal] = useState('')
+  const [editFairSaleCost, setEditFairSaleCost] = useState('')
+  const [editFairSaleNotes, setEditFairSaleNotes] = useState('')
+
+  // Materiais & Cores
   const [materialsList, setMaterialsList] = useState<string[]>(() =>
     loadSavedStringArray(LS_MATERIALS_KEY, INITIAL_MATERIALS)
   )
@@ -384,12 +482,18 @@ export const ManagementPage: React.FC = () => {
   const [editSupArticlesText, setEditSupArticlesText] = useState('')
   const [editSupNotes, setEditSupNotes] = useState('')
 
-  // Nova Compra
+  // Nova Compra + detalhe por linha
   const [showNewPurchaseForm, setShowNewPurchaseForm] = useState(false)
   const [purSupplier, setPurSupplier] = useState('')
   const [purDesc, setPurDesc] = useState('')
   const [purAmount, setPurAmount] = useState('0')
   const [purStatus, setPurStatus] = useState<'Pendente' | 'Concluída'>('Pendente')
+  const [purLines, setPurLines] = useState<PurchaseLineItem[]>([])
+  const [lineLabel, setLineLabel] = useState('')
+  const [lineMaterial, setLineMaterial] = useState('PLA')
+  const [lineColor, setLineColor] = useState('Preto')
+  const [lineSpools, setLineSpools] = useState('1')
+  const [lineUnitPrice, setLineUnitPrice] = useState('16')
 
   // New Product Form
   const [newProdName, setNewProdName] = useState('')
@@ -467,7 +571,7 @@ export const ManagementPage: React.FC = () => {
   const [editOrdTotal, setEditOrdTotal] = useState('0')
   const [editOrdCost, setEditOrdCost] = useState('0')
 
-  // Calculadora 3D (predefinidos: 16 €/kg, 1000 W, 0,158 €/kWh + simulação preço pretendido)
+  // Calculadora 3D
   const [calcPricePerKg, setCalcPricePerKg] = useState('16')
   const [calcGrams, setCalcGrams] = useState('165')
   const [calcHours, setCalcHours] = useState('9')
@@ -498,6 +602,22 @@ export const ManagementPage: React.FC = () => {
       // ignore
     }
   }, [colorsList])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_PAYMENT_KEY, JSON.stringify(paymentSettings))
+    } catch {
+      // ignore
+    }
+  }, [paymentSettings])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_FAIR_SALES_KEY, JSON.stringify(fairSales))
+    } catch {
+      // ignore
+    }
+  }, [fairSales])
 
   const categoryOptions = useMemo(() => {
     const set = new Set<string>()
@@ -606,6 +726,7 @@ export const ManagementPage: React.FC = () => {
           amount: Number(row.amount || 0),
           date: row.purchase_date || row.date || new Date().toISOString().slice(0, 10),
           status: row.status === 'Concluída' ? 'Concluída' : 'Pendente',
+          lines: Array.isArray(row.lines) ? row.lines : [],
         }))
       )
     }
@@ -639,7 +760,7 @@ export const ManagementPage: React.FC = () => {
     }
   }
 
-  // Materiais & Cores handlers (persistem no Supabase + localStorage)
+  // Materiais & Cores handlers
   const handleAddMaterialOption = async (e: React.FormEvent) => {
     e.preventDefault()
     const clean = newMaterialInput.trim()
@@ -717,19 +838,26 @@ export const ManagementPage: React.FC = () => {
   }
 
   const metrics = useMemo(() => {
-    const activeOrders = orders.filter((o) => o.order_status !== 'Terminada')
-    const inProduction = activeOrders.filter((o) => o.kanban_stage === 'Em Impressão').length
-    const urgentCount = activeOrders.filter((o) => o.priority === 'Urgente').length
-    const quotesCount = activeOrders.filter((o) => o.kanban_stage === 'Orçamento').length
-    const totalBilled = orders.reduce((acc, o) => acc + (o.total_amount || 0), 0)
-    const totalReceived = orders
-      .filter((o) => o.payment_status === 'Pago')
-      .reduce((acc, o) => acc + (o.total_amount || 0), 0)
-    const totalCosts = orders.reduce((acc, o) => acc + (o.cost_amount || 0), 0)
+    const pendingOrders = orders.filter((o) => !isOrderFinished(o))
+    const inProduction = pendingOrders.filter((o) => o.kanban_stage === 'Em Impressão').length
+    const urgentCount = pendingOrders.filter((o) => o.priority === 'Urgente').length
+    const quotesCount = pendingOrders.filter((o) => o.kanban_stage === 'Orçamento').length
+    const ordersBilled = orders.reduce((acc, o) => acc + (o.total_amount || 0), 0)
+    const fairBilled = fairSales.reduce((acc, f) => acc + (f.totalSold || 0), 0)
+    const totalBilled = ordersBilled + fairBilled
+
+    const totalReceived =
+      orders
+        .filter((o) => o.payment_status === 'Pago')
+        .reduce((acc, o) => acc + (o.total_amount || 0), 0) + fairBilled
+
+    const ordersCosts = orders.reduce((acc, o) => acc + (o.cost_amount || 0), 0)
+    const fairCosts = fairSales.reduce((acc, f) => acc + (f.fairCost || 0), 0)
+    const totalCosts = ordersCosts + fairCosts
     const profit = totalBilled - totalCosts
 
     return {
-      activeCount: activeOrders.length,
+      activeCount: pendingOrders.length,
       inProduction,
       urgentCount,
       quotesCount,
@@ -737,7 +865,36 @@ export const ManagementPage: React.FC = () => {
       totalReceived,
       profit,
     }
-  }, [orders])
+  }, [orders, fairSales])
+
+  // Alertas para o Dashboard
+  const alerts = useMemo(() => {
+    const pendingOrders = orders.filter((o) => !isOrderFinished(o))
+    const urgentList = pendingOrders.filter((o) => o.priority === 'Urgente')
+    const unpaidList = pendingOrders.filter((o) => o.payment_status !== 'Pago')
+    const dueSoonList = pendingOrders.filter((o) => Boolean((o as any).due_date))
+    const pendingPurchasesList = purchases.filter((p) => p.status === 'Pendente')
+
+    return {
+      urgentList,
+      unpaidList,
+      dueSoonList,
+      pendingPurchasesList,
+    }
+  }, [orders, purchases])
+
+  // Resumo de bobinas por material a partir das linhas de compra concluídas
+  const spoolsByMaterial = useMemo(() => {
+    const map = new Map<string, number>()
+    purchases.forEach((p) => {
+      if (p.status !== 'Concluída') return
+      ;(p.lines || []).forEach((l) => {
+        const key = `${l.material || 'Filamento'}${l.color ? ` · ${l.color}` : ''}`
+        map.set(key, (map.get(key) || 0) + (Number(l.spools) || 0))
+      })
+    })
+    return Array.from(map.entries())
+  }, [purchases])
 
   const calcResult = useMemo(() => {
     const pricePerKg = Math.max(0, Number(calcPricePerKg) || 0)
@@ -788,6 +945,55 @@ export const ManagementPage: React.FC = () => {
     calcProfitPercent,
     calcCustomPrice,
   ])
+
+  const buildOrderMessageText = (
+    ord: Order,
+    template: 'quote' | 'payment' | 'ready'
+  ): string => {
+    const code = (ord as any).order_code || 'R3DP'
+    const piece = ord.product_name || 'peça 3D'
+    const total = Number(ord.total_amount || 0).toFixed(2)
+    const payInfo = [
+      paymentSettings.mbway ? `MBWay: ${paymentSettings.mbway}` : '',
+      paymentSettings.iban ? `IBAN: ${paymentSettings.iban}` : '',
+      paymentSettings.holder ? `Titular: ${paymentSettings.holder}` : '',
+    ]
+      .filter(Boolean)
+      .join(' | ')
+
+    if (template === 'payment') {
+      return `Olá ${ord.customer_name}, tudo bem? Seguem os dados para pagamento da encomenda ${code} (${piece}) — Total: ${total} €.${
+        payInfo ? `\n${payInfo}` : ''
+      }${paymentSettings.defaultNote ? `\n${paymentSettings.defaultNote}` : ''}`
+    }
+
+    if (template === 'ready') {
+      return `Olá ${ord.customer_name}! A tua encomenda ${code} (${piece}) já está concluída e pronta. Avisa quando der mais jeito para combinar entrega ou levantamento!`
+    }
+
+    return `Olá ${ord.customer_name}! Obrigado pelo contacto com a ${BRAND_CONFIG.name}. Para a encomenda ${code} (${piece}), o valor estimado é ${total} €.${
+      payInfo ? `\nDados de pagamento: ${payInfo}` : ''
+    }`
+  }
+
+  const copyMessageToClipboard = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      showToast('Mensagem copiada!')
+    } catch {
+      showToast('Não foi possível copiar automaticamente')
+    }
+  }
+
+  const openWhatsAppForOrder = (ord: Order, text: string) => {
+    const digits = (ord.customer_contact || '').replace(/\D+/g, '')
+    const encoded = encodeURIComponent(text)
+    if (digits) {
+      window.open(`https://wa.me/${digits}?text=${encoded}`, '_blank', 'noopener,noreferrer')
+    } else {
+      window.open(`https://wa.me/?text=${encoded}`, '_blank', 'noopener,noreferrer')
+    }
+  }
 
   const uploadImageToBucket = async (
     file: File,
@@ -1360,6 +1566,23 @@ export const ManagementPage: React.FC = () => {
     showToast(`Encomenda ${(ord as any).order_code || ''} atualizada!`)
   }
 
+  const toggleOrderFinished = async (ord: Order) => {
+    const nextStatus = isOrderFinished(ord) ? 'Ativa' : 'Terminada'
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === ord.id ? ({ ...o, order_status: nextStatus } as Order) : o
+      )
+    )
+    if (isSupabaseConfigured && supabase && !ord.id.startsWith('ord-')) {
+      await supabase.from('orders').update({ order_status: nextStatus }).eq('id', ord.id)
+    }
+    showToast(
+      nextStatus === 'Terminada'
+        ? 'Encomenda movida para Finalizadas'
+        : 'Encomenda reativada nas Pendentes'
+    )
+  }
+
   const updateOrderStage = async (orderId: string, stage: KanbanStage) => {
     setOrders((prev) =>
       prev.map((o) => (o.id === orderId ? { ...o, kanban_stage: stage } : o))
@@ -1600,70 +1823,73 @@ export const ManagementPage: React.FC = () => {
     showToast('Fornecedor removido')
   }
 
-  // Compras CRUD
+  // Compras + detalhe por linha
+  const handleAddPurchaseLine = () => {
+    const cleanLabel =
+      lineLabel.trim() || `${lineMaterial} ${lineColor}`.trim() || 'Item de compra'
+    const spoolsNum = Math.max(1, Number(lineSpools) || 1)
+    const unitNum = Math.max(0, Number(lineUnitPrice) || 0)
+    const item: PurchaseLineItem = {
+      id: `line-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label: cleanLabel,
+      material: lineMaterial,
+      color: lineColor,
+      spools: spoolsNum,
+      unitPrice: unitNum,
+    }
+    const nextLines = [...purLines, item]
+    setPurLines(nextLines)
+    const linesSum = nextLines.reduce((acc, l) => acc + l.spools * l.unitPrice, 0)
+    if (linesSum > 0) setPurAmount(linesSum.toFixed(2))
+    setLineLabel('')
+  }
+
   const handleAddPurchase = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!purDesc.trim()) return
+    if (!purDesc.trim() && purLines.length === 0) return
 
     const supplierLabel = purSupplier.trim() || suppliers[0]?.name || 'Fornecedor'
-    const numericAmount = Number(purAmount) || 0
+    const linesSum = purLines.reduce((acc, l) => acc + l.spools * l.unitPrice, 0)
+    const numericAmount = Number(purAmount) > 0 ? Number(purAmount) : linesSum
+    const finalDesc =
+      purDesc.trim() ||
+      purLines.map((l) => `${l.spools}x ${l.label}`).join(', ')
     const today = new Date().toISOString().slice(0, 10)
 
-    const dbPayload = {
-      supplier_name: supplierLabel,
-      description: purDesc.trim(),
+    const newItem: PurchaseItem = {
+      id: `pur-${Date.now()}`,
+      supplierName: supplierLabel,
+      description: finalDesc,
       amount: numericAmount,
-      purchase_date: today,
+      date: today,
       status: purStatus,
+      lines: purLines,
     }
 
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase
         .from('purchases')
-        .insert(dbPayload)
+        .insert({
+          supplier_name: supplierLabel,
+          description: finalDesc,
+          amount: numericAmount,
+          purchase_date: today,
+          status: purStatus,
+        })
         .select()
         .single()
       if (!error && data) {
-        setPurchases((prev) => [
-          {
-            id: (data as any).id,
-            supplierName: (data as any).supplier_name || supplierLabel,
-            description: (data as any).description,
-            amount: Number((data as any).amount || 0),
-            date: (data as any).purchase_date || today,
-            status: (data as any).status === 'Concluída' ? 'Concluída' : 'Pendente',
-          },
-          ...prev,
-        ])
+        setPurchases((prev) => [{ ...newItem, id: (data as any).id }, ...prev])
       } else {
-        setPurchases((prev) => [
-          {
-            id: `pur-${Date.now()}`,
-            supplierName: supplierLabel,
-            description: purDesc.trim(),
-            amount: numericAmount,
-            date: today,
-            status: purStatus,
-          },
-          ...prev,
-        ])
+        setPurchases((prev) => [newItem, ...prev])
       }
     } else {
-      setPurchases((prev) => [
-        {
-          id: `pur-${Date.now()}`,
-          supplierName: supplierLabel,
-          description: purDesc.trim(),
-          amount: numericAmount,
-          date: today,
-          status: purStatus,
-        },
-        ...prev,
-      ])
+      setPurchases((prev) => [newItem, ...prev])
     }
 
     setPurDesc('')
     setPurAmount('0')
+    setPurLines([])
     setShowNewPurchaseForm(false)
     showToast('Compra registada!')
   }
@@ -1686,6 +1912,56 @@ export const ManagementPage: React.FC = () => {
     setNewFairTitle('')
     setNewFairLocation('')
     showToast('Feira adicionada ao calendário!')
+  }
+
+  // Registo rápido de venda em feira
+  const handleAddQuickFairSale = (e: React.FormEvent) => {
+    e.preventDefault()
+    const soldNum = Number(quickFairTotal) || 0
+    if (!quickFairTitle.trim() || soldNum <= 0) return
+
+    const sale: FairSaleItem = {
+      id: `fsale-${Date.now()}`,
+      fairTitle: quickFairTitle.trim(),
+      date: quickFairDate || new Date().toISOString().slice(0, 10),
+      totalSold: soldNum,
+      fairCost: Math.max(0, Number(quickFairCost) || 0),
+      notes: quickFairNotes.trim() || undefined,
+    }
+
+    setFairSales((prev) => [sale, ...prev])
+    setQuickFairTitle('')
+    setQuickFairTotal('')
+    setQuickFairCost('0')
+    setQuickFairNotes('')
+    showToast('Total da feira registado! Podes editar detalhes quando quiseres.')
+  }
+
+  const startEditingFairSale = (item: FairSaleItem) => {
+    setEditingFairSaleId(item.id)
+    setEditFairSaleTitle(item.fairTitle)
+    setEditFairSaleTotal(String(item.totalSold))
+    setEditFairSaleCost(String(item.fairCost))
+    setEditFairSaleNotes(item.notes || '')
+  }
+
+  const handleSaveFairSale = (e: React.FormEvent, id: string) => {
+    e.preventDefault()
+    setFairSales((prev) =>
+      prev.map((f) =>
+        f.id === id
+          ? {
+              ...f,
+              fairTitle: editFairSaleTitle.trim() || f.fairTitle,
+              totalSold: Math.max(0, Number(editFairSaleTotal) || 0),
+              fairCost: Math.max(0, Number(editFairSaleCost) || 0),
+              notes: editFairSaleNotes.trim() || undefined,
+            }
+          : f
+      )
+    )
+    setEditingFairSaleId(null)
+    showToast('Detalhes da feira atualizados!')
   }
 
   if (!unlocked) {
@@ -1743,6 +2019,10 @@ export const ManagementPage: React.FC = () => {
   }
 
   const filteredOrders = orders.filter((o) => {
+    const finished = isOrderFinished(o)
+    if (ordersStatusFilter === 'pending' && finished) return false
+    if (ordersStatusFilter === 'finished' && !finished) return false
+
     const q = search.trim().toLowerCase()
     if (!q) return true
     return (
@@ -1855,6 +2135,10 @@ export const ManagementPage: React.FC = () => {
         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
     }`
 
+  const currentMessageText = msgModalOrder
+    ? buildOrderMessageText(msgModalOrder, msgTemplate)
+    : ''
+
   return (
     <div className="min-h-screen bg-[#f8f9fb] text-slate-900 flex flex-col lg:flex-row">
       <aside className="w-full lg:w-64 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 p-4 lg:p-5 flex flex-col justify-between gap-5">
@@ -1957,7 +2241,7 @@ export const ManagementPage: React.FC = () => {
               className={navBtnClass('calendar')}
             >
               <CalendarIcon className="w-4 h-4 shrink-0" />
-              <span>Calendário</span>
+              <span>Calendário &amp; Feiras</span>
             </button>
             <button
               type="button"
@@ -2003,7 +2287,7 @@ export const ManagementPage: React.FC = () => {
               className={navBtnClass('purchases')}
             >
               <ShoppingCart className="w-4 h-4 shrink-0" />
-              <span>Compras</span>
+              <span>Compras &amp; Bobinas</span>
             </button>
           </div>
 
@@ -2047,6 +2331,93 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
+        {/* Modal de Mensagens Prontas */}
+        {msgModalOrder && (
+          <div className="fixed inset-0 z-50 bg-slate-950/40 flex items-center justify-center p-4">
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 max-w-lg w-full space-y-4 shadow-xl">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="font-display text-base font-bold text-slate-900">
+                    Mensagem Pronta · {msgModalOrder.customer_name}
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {(msgModalOrder as any).order_code || 'R3DP'} · {msgModalOrder.customer_contact}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMsgModalOrder(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMsgTemplate('quote')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${
+                    msgTemplate === 'quote'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  Orçamento
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMsgTemplate('payment')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${
+                    msgTemplate === 'payment'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  Dados Pagamento
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMsgTemplate('ready')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${
+                    msgTemplate === 'ready'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  Pronto a Levantar
+                </button>
+              </div>
+
+              <textarea
+                rows={5}
+                readOnly
+                value={currentMessageText}
+                className="w-full p-3 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-800"
+              />
+
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => copyMessageToClipboard(currentMessageText)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold hover:bg-slate-50"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copiar Texto</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openWhatsAppForOrder(msgModalOrder, currentMessageText)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                >
+                  <MessageSquareText className="w-3.5 h-3.5" />
+                  <span>Abrir WhatsApp</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white border border-slate-200 rounded-2xl p-4">
           <div className="relative flex-1 max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -2084,10 +2455,87 @@ export const ManagementPage: React.FC = () => {
               </p>
             </div>
 
+            {/* Central de Alertas */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600" />
+                  <h2 className="font-display text-sm font-bold text-slate-900">
+                    Central de Alertas
+                  </h2>
+                </div>
+                <span className="text-xs text-slate-500">Atenção rápida</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrdersStatusFilter('pending')
+                    setTab('orders')
+                  }}
+                  className="text-left p-3.5 rounded-xl border border-rose-200/80 bg-rose-50/50 hover:bg-rose-50 transition"
+                >
+                  <div className="text-xs font-bold text-rose-800">Urgentes</div>
+                  <div className="text-xl font-display font-bold text-slate-900 mt-1">
+                    {alerts.urgentList.length}
+                  </div>
+                  <div className="text-[11px] text-slate-600 mt-0.5">
+                    Encomendas prioritárias pendentes
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrdersStatusFilter('pending')
+                    setTab('orders')
+                  }}
+                  className="text-left p-3.5 rounded-xl border border-amber-200/80 bg-amber-50/50 hover:bg-amber-50 transition"
+                >
+                  <div className="text-xs font-bold text-amber-900">Por Liquidar</div>
+                  <div className="text-xl font-display font-bold text-slate-900 mt-1">
+                    {alerts.unpaidList.length}
+                  </div>
+                  <div className="text-[11px] text-slate-600 mt-0.5">
+                    Sem pagamento total registado
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTab('calendar')}
+                  className="text-left p-3.5 rounded-xl border border-sky-200/80 bg-sky-50/50 hover:bg-sky-50 transition"
+                >
+                  <div className="text-xs font-bold text-sky-900">Com Data Definida</div>
+                  <div className="text-xl font-display font-bold text-slate-900 mt-1">
+                    {alerts.dueSoonList.length}
+                  </div>
+                  <div className="text-[11px] text-slate-600 mt-0.5">
+                    Ver no calendário de entregas
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTab('purchases')}
+                  className="text-left p-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 transition"
+                >
+                  <div className="text-xs font-bold text-slate-800">Compras Pendentes</div>
+                  <div className="text-xl font-display font-bold text-slate-900 mt-1">
+                    {alerts.pendingPurchasesList.length}
+                  </div>
+                  <div className="text-[11px] text-slate-600 mt-0.5">
+                    Reposições por concluir
+                  </div>
+                </button>
+              </div>
+            </div>
+
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-white border border-slate-200 rounded-2xl p-5">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Encomendas Ativas
+                  Encomendas Pendentes
                 </span>
                 <div className="text-3xl font-display font-bold text-slate-900 mt-2">
                   {metrics.activeCount}
@@ -2135,31 +2583,124 @@ export const ManagementPage: React.FC = () => {
                   {metrics.profit.toFixed(2)} €
                 </div>
                 <span className="text-xs text-slate-500 mt-1 block">
-                  Após custos registados
+                  Inclui vendas de feira
                 </span>
+              </div>
+            </div>
+
+            {/* Dados de Pagamento (MBWay / IBAN) */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <CreditCard className="w-4 h-4 text-slate-700" />
+                <h2 className="font-display text-sm font-bold text-slate-900">
+                  Dados de Pagamento (para mensagens prontas)
+                </h2>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    MBWay
+                  </label>
+                  <input
+                    type="text"
+                    value={paymentSettings.mbway}
+                    onChange={(e) =>
+                      setPaymentSettings((prev) => ({ ...prev, mbway: e.target.value }))
+                    }
+                    placeholder="Ex: 912 345 678"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    IBAN
+                  </label>
+                  <input
+                    type="text"
+                    value={paymentSettings.iban}
+                    onChange={(e) =>
+                      setPaymentSettings((prev) => ({ ...prev, iban: e.target.value }))
+                    }
+                    placeholder="PT50 0000..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Titular
+                  </label>
+                  <input
+                    type="text"
+                    value={paymentSettings.holder}
+                    onChange={(e) =>
+                      setPaymentSettings((prev) => ({ ...prev, holder: e.target.value }))
+                    }
+                    placeholder="Reis 3D Prints"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* ENCOMENDAS */}
+        {/* ENCOMENDAS (PENDENTES vs FINALIZADAS + MENSAGENS PRONTAS) */}
         {tab === 'orders' && (
           <div className="space-y-5">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h1 className="font-display text-2xl font-bold text-slate-900">
                   Encomendas &amp; Pedidos Personalizados
                 </h1>
                 <p className="text-sm text-slate-500">
-                  Cria ou edita encomendas existentes sempre que precisares.
+                  {filteredOrders.length} encomendas na vista atual
                 </p>
               </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowNewOrder(!showNewOrder)}
+                  className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                >
+                  {showNewOrder ? 'Fechar Formulário' : '+ Nova Encomenda'}
+                </button>
+              </div>
+            </div>
+
+            {/* Separador Pendentes / Finalizadas */}
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => setShowNewOrder(!showNewOrder)}
-                className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                onClick={() => setOrdersStatusFilter('pending')}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${
+                  ordersStatusFilter === 'pending'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
               >
-                {showNewOrder ? 'Fechar Formulário' : '+ Nova Encomenda'}
+                Pendentes ({orders.filter((o) => !isOrderFinished(o)).length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setOrdersStatusFilter('finished')}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${
+                  ordersStatusFilter === 'finished'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Finalizadas ({orders.filter((o) => isOrderFinished(o)).length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setOrdersStatusFilter('all')}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${
+                  ordersStatusFilter === 'all'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Todas ({orders.length})
               </button>
             </div>
 
@@ -2510,7 +3051,7 @@ export const ManagementPage: React.FC = () => {
             )}
 
             <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[820px]">
+              <table className="w-full text-left border-collapse min-w-[900px]">
                 <thead>
                   <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                     <th className="py-3.5 px-4">Código</th>
@@ -2523,68 +3064,98 @@ export const ManagementPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
-                  {filteredOrders.map((ord) => (
-                    <tr key={ord.id} className="hover:bg-slate-50/70">
-                      <td className="py-3.5 px-4 font-mono text-xs font-semibold text-slate-700">
-                        {(ord as any).order_code || '—'}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <div className="font-semibold text-slate-900">{ord.customer_name}</div>
-                        <div className="text-xs text-slate-500">{ord.customer_contact}</div>
-                      </td>
-                      <td className="py-3.5 px-4 max-w-xs">
-                        <div className="font-medium text-slate-800 truncate">
-                          {ord.product_name || 'Pedido'}
-                        </div>
-                        {ord.description && (
-                          <div className="text-xs text-slate-500 line-clamp-1">
-                            {ord.description}
+                  {filteredOrders.map((ord) => {
+                    const finished = isOrderFinished(ord)
+                    return (
+                      <tr key={ord.id} className="hover:bg-slate-50/70">
+                        <td className="py-3.5 px-4 font-mono text-xs font-semibold text-slate-700">
+                          {(ord as any).order_code || '—'}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="font-semibold text-slate-900">
+                            {ord.customer_name}
                           </div>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <select
-                          value={ord.kanban_stage}
-                          onChange={(e) =>
-                            updateOrderStage(ord.id, e.target.value as KanbanStage)
-                          }
-                          className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-medium bg-white"
-                        >
-                          {BRAND_CONFIG.kanbanStages.map((st) => (
-                            <option key={st} value={st}>
-                              {st}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <select
-                          value={ord.payment_status}
-                          onChange={(e) =>
-                            updateOrderPayment(ord.id, e.target.value as PaymentStatus)
-                          }
-                          className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-medium bg-white"
-                        >
-                          <option value="Não Pago">Não Pago</option>
-                          <option value="Sinal Pago">Sinal Pago</option>
-                          <option value="Pago">Pago</option>
-                        </select>
-                      </td>
-                      <td className="py-3.5 px-4 text-right font-semibold text-slate-900">
-                        {ord.total_amount.toFixed(2)} €
-                      </td>
-                      <td className="py-3.5 px-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => startEditingOrder(ord)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          <span>Alterar</span>
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                          <div className="text-xs text-slate-500">
+                            {ord.customer_contact}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 max-w-xs">
+                          <div className="font-medium text-slate-800 truncate">
+                            {ord.product_name || 'Pedido'}
+                          </div>
+                          {ord.description && (
+                            <div className="text-xs text-slate-500 line-clamp-1">
+                              {ord.description}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <select
+                            value={ord.kanban_stage}
+                            onChange={(e) =>
+                              updateOrderStage(ord.id, e.target.value as KanbanStage)
+                            }
+                            className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-medium bg-white"
+                          >
+                            {BRAND_CONFIG.kanbanStages.map((st) => (
+                              <option key={st} value={st}>
+                                {st}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <select
+                            value={ord.payment_status}
+                            onChange={(e) =>
+                              updateOrderPayment(ord.id, e.target.value as PaymentStatus)
+                            }
+                            className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-medium bg-white"
+                          >
+                            <option value="Não Pago">Não Pago</option>
+                            <option value="Sinal Pago">Sinal Pago</option>
+                            <option value="Pago">Pago</option>
+                          </select>
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-semibold text-slate-900">
+                          {ord.total_amount.toFixed(2)} €
+                        </td>
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMsgModalOrder(ord)
+                              setMsgTemplate('quote')
+                            }}
+                            title="Mensagens prontas"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            <MessageSquareText className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>Msg</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => startEditingOrder(ord)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>Alterar</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleOrderFinished(ord)}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${
+                              finished
+                                ? 'bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                            }`}
+                          >
+                            {finished ? 'Reabrir' : 'Finalizar'}
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
@@ -2980,13 +3551,15 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* CALENDÁRIO (FEIRAS COM DATA INÍCIO E FIM) */}
+        {/* CALENDÁRIO & REGISTO RÁPIDO DE FEIRAS */}
         {tab === 'calendar' && (
-          <div className="space-y-5">
+          <div className="space-y-6">
             <div>
-              <h1 className="font-display text-2xl font-bold text-slate-900">Calendário</h1>
+              <h1 className="font-display text-2xl font-bold text-slate-900">
+                Calendário &amp; Feiras
+              </h1>
               <p className="text-sm text-slate-500">
-                Entregas de encomendas, feiras/mercados (data de início e fim) e feriados.
+                Entregas, feiras (data início e fim) e registo rápido do total vendido em feira.
               </p>
             </div>
 
@@ -3216,10 +3789,167 @@ export const ManagementPage: React.FC = () => {
                 })}
               </div>
             </div>
+
+            {/* Registo Rápido de Total Vendido em Feira */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center gap-2">
+                <Store className="w-4 h-4 text-amber-600" />
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  Registo Rápido de Feira (Total Vendido)
+                </h2>
+              </div>
+
+              <form
+                onSubmit={handleAddQuickFairSale}
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+              >
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Feira *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={quickFairTitle}
+                    onChange={(e) => setQuickFairTitle(e.target.value)}
+                    placeholder="Ex: Mercado de Natal"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Data
+                  </label>
+                  <input
+                    type="date"
+                    value={quickFairDate}
+                    onChange={(e) => setQuickFairDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Total Vendido (€) *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    required
+                    value={quickFairTotal}
+                    onChange={(e) => setQuickFairTotal(e.target.value)}
+                    placeholder="Ex: 185.00"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Custos / Banca (€)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={quickFairCost}
+                    onChange={(e) => setQuickFairCost(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-semibold h-[38px]"
+                >
+                  + Registar Total
+                </button>
+              </form>
+
+              {fairSales.length > 0 && (
+                <div className="space-y-2 pt-2">
+                  {fairSales.map((fs) => (
+                    <div
+                      key={fs.id}
+                      className="p-3.5 rounded-xl border border-slate-200 bg-[#f8f9fb] space-y-2"
+                    >
+                      {editingFairSaleId === fs.id ? (
+                        <form
+                          onSubmit={(e) => handleSaveFairSale(e, fs.id)}
+                          className="grid grid-cols-1 sm:grid-cols-4 gap-2"
+                        >
+                          <input
+                            type="text"
+                            value={editFairSaleTitle}
+                            onChange={(e) => setEditFairSaleTitle(e.target.value)}
+                            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                          />
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={editFairSaleTotal}
+                            onChange={(e) => setEditFairSaleTotal(e.target.value)}
+                            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                          />
+                          <input
+                            type="text"
+                            value={editFairSaleNotes}
+                            onChange={(e) => setEditFairSaleNotes(e.target.value)}
+                            placeholder="Adicionar detalhes depois..."
+                            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                          />
+                          <div className="flex justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditingFairSaleId(null)}
+                              className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="submit"
+                              className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold"
+                            >
+                              Guardar
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="text-sm font-bold text-slate-900">
+                              {fs.fairTitle} · {fs.totalSold.toFixed(2)} €
+                            </div>
+                            <div className="text-xs text-slate-500">
+                              {fs.date} · Custos: {fs.fairCost.toFixed(2)} €
+                              {fs.notes ? ` · ${fs.notes}` : ''}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => startEditingFairSale(fs)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Detalhes</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFairSales((prev) => prev.filter((x) => x.id !== fs.id))
+                              }
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
-        {/* CALCULADORA 3D (COM PREÇO PRETENDIDO & LUCRO REAL) */}
+        {/* CALCULADORA 3D */}
         {tab === 'calculator' && (
           <div className="space-y-6">
             <div>
@@ -3342,7 +4072,6 @@ export const ManagementPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Bloco do retângulo vermelho: Preço que estou a pensar meter -> Lucro */}
                 <div className="pt-4 border-t border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
                   <div>
                     <label className="block text-xs font-bold text-slate-800 mb-1">
@@ -3470,7 +4199,7 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* MATERIAIS & CORES (PERSISTENTE) */}
+        {/* MATERIAIS & CORES */}
         {tab === 'materials' && (
           <div className="space-y-6">
             <div>
@@ -3483,7 +4212,6 @@ export const ManagementPage: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Materiais */}
               <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
                 <h2 className="font-display text-base font-bold text-slate-900">
                   Materiais ({materialsList.length})
@@ -3524,7 +4252,6 @@ export const ManagementPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Cores */}
               <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
                 <h2 className="font-display text-base font-bold text-slate-900">
                   Cores ({colorsList.length})
@@ -3568,7 +4295,7 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* PRODUTOS (LISTA E NOVO PRODUTO SEPARADOS) */}
+        {/* PRODUTOS */}
         {tab === 'products' && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -4533,16 +5260,16 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* COMPRAS & REPOSIÇÃO */}
+        {/* COMPRAS & BOBINAS */}
         {tab === 'purchases' && (
           <div className="space-y-6">
             <div className="flex items-center justify-between">
               <div>
                 <h1 className="font-display text-2xl font-bold text-slate-900">
-                  Compras &amp; Reposição
+                  Compras &amp; Bobinas
                 </h1>
                 <p className="text-sm text-slate-500">
-                  Regista compras de bobinas e materiais aos teus fornecedores.
+                  Regista compras, linhas de bobinas/artigos e acompanha entradas concluídas.
                 </p>
               </div>
               <button
@@ -4555,73 +5282,174 @@ export const ManagementPage: React.FC = () => {
               </button>
             </div>
 
+            {spoolsByMaterial.length > 0 && (
+              <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Bobinas registadas em compras concluídas
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {spoolsByMaterial.map(([label, count]) => (
+                    <span
+                      key={label}
+                      className="px-3 py-1 rounded-xl bg-amber-50 border border-amber-200/80 text-xs font-semibold text-amber-950"
+                    >
+                      {label}: {count} bobina(s)
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {showNewPurchaseForm && (
               <form
                 onSubmit={handleAddPurchase}
-                className="bg-white border border-slate-200 rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+                className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4"
               >
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Fornecedor
-                  </label>
-                  <select
-                    value={purSupplier}
-                    onChange={(e) => setPurSupplier(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                  >
-                    {suppliers.map((s) => (
-                      <option key={s.id} value={s.name}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Fornecedor
+                    </label>
+                    <select
+                      value={purSupplier}
+                      onChange={(e) => setPurSupplier(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                    >
+                      {suppliers.map((s) => (
+                        <option key={s.id} value={s.name}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Descrição da Compra
+                    </label>
+                    <input
+                      type="text"
+                      value={purDesc}
+                      onChange={(e) => setPurDesc(e.target.value)}
+                      placeholder="Ex: Encomenda de bobinas"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Preço Total (€)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={purAmount}
+                      onChange={(e) => setPurAmount(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Estado
+                    </label>
+                    <select
+                      value={purStatus}
+                      onChange={(e) =>
+                        setPurStatus(e.target.value as 'Pendente' | 'Concluída')
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                    >
+                      <option value="Pendente">Pendente</option>
+                      <option value="Concluída">Concluída</option>
+                    </select>
+                  </div>
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Descrição da Compra *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={purDesc}
-                    onChange={(e) => setPurDesc(e.target.value)}
-                    placeholder="Ex: 4x Bobinas PLA+"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
+                {/* Linhas de detalhe opcional */}
+                <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Detalhe por linha (opcional)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                    <input
+                      type="text"
+                      value={lineLabel}
+                      onChange={(e) => setLineLabel(e.target.value)}
+                      placeholder="Artigo (ex: Bobina PLA)"
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                    />
+                    <select
+                      value={lineMaterial}
+                      onChange={(e) => setLineMaterial(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs"
+                    >
+                      {materialsList.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={lineColor}
+                      onChange={(e) => setLineColor(e.target.value)}
+                      placeholder="Cor"
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                    />
+                    <div className="flex gap-1.5">
+                      <input
+                        type="number"
+                        min="1"
+                        value={lineSpools}
+                        onChange={(e) => setLineSpools(e.target.value)}
+                        title="Bobinas"
+                        className="w-16 px-2 py-1.5 rounded-xl border border-slate-200 text-xs"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={lineUnitPrice}
+                        onChange={(e) => setLineUnitPrice(e.target.value)}
+                        title="Preço unitário (€)"
+                        className="flex-1 px-2 py-1.5 rounded-xl border border-slate-200 text-xs"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleAddPurchaseLine}
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold"
+                    >
+                      + Linha
+                    </button>
+                  </div>
+
+                  {purLines.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {purLines.map((l) => (
+                        <span
+                          key={l.id}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-medium"
+                        >
+                          <span>
+                            {l.spools}x {l.label} ({(l.spools * l.unitPrice).toFixed(2)} €)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPurLines((prev) => prev.filter((x) => x.id !== l.id))
+                            }
+                            className="text-slate-400 hover:text-rose-600"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Preço Total (€)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={purAmount}
-                    onChange={(e) => setPurAmount(e.target.value)}
-                    placeholder="Preço total (€)"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Estado
-                  </label>
-                  <select
-                    value={purStatus}
-                    onChange={(e) =>
-                      setPurStatus(e.target.value as 'Pendente' | 'Concluída')
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                  >
-                    <option value="Pendente">Pendente</option>
-                    <option value="Concluída">Concluída</option>
-                  </select>
-                </div>
-
-                <div className="sm:col-span-4 flex justify-end">
+                <div className="flex justify-end">
                   <button
                     type="submit"
                     className="px-5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
@@ -4644,6 +5472,9 @@ export const ManagementPage: React.FC = () => {
                     </div>
                     <div className="text-xs text-slate-500">
                       {pur.supplierName} · {pur.date}
+                      {(pur.lines || []).length > 0
+                        ? ` · ${pur.lines!.length} linha(s)`
+                        : ''}
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
