@@ -15,9 +15,14 @@ import { BRAND_CONFIG, buildWhatsAppLink } from '../lib/contacts'
 
 export const CustomOrderPage: React.FC = () => {
   const [customerName, setCustomerName] = useState('')
-  const [customerContact, setCustomerContact] = useState('')
+  const [whatsappContact, setWhatsappContact] = useState('')
+  const [instagramContact, setInstagramContact] = useState('')
+  const [emailContact, setEmailContact] = useState('')
   const [categoryHint, setCategoryHint] = useState('Peça Personalizada')
-  const [dimensions, setDimensions] = useState('')
+  const [sizeText, setSizeText] = useState('')
+  const [colorsText, setColorsText] = useState('')
+  const [materialText, setMaterialText] = useState('')
+  const [quantity, setQuantity] = useState('1')
   const [description, setDescription] = useState('')
   const [files, setFiles] = useState<File[]>([])
   const [submitting, setSubmitting] = useState(false)
@@ -38,14 +43,30 @@ export const CustomOrderPage: React.FC = () => {
     e.preventDefault()
     setErrorMsg(null)
 
-    if (!customerName.trim() || !customerContact.trim() || !description.trim()) {
-      setErrorMsg('Preenche o teu nome, contacto e a descrição da peça pretendida.')
+    const wa = whatsappContact.trim()
+    const ig = instagramContact.trim()
+    const em = emailContact.trim()
+
+    if (!customerName.trim() || (!wa && !ig && !em) || !description.trim()) {
+      setErrorMsg(
+        'Preenche o teu nome, pelo menos um contacto (WhatsApp, Instagram ou Email) e a descrição da peça pretendida.'
+      )
       return
     }
 
     setSubmitting(true)
     const generatedCode = `R3DP-${String(Math.floor(1000 + Math.random() * 9000))}`
     const uploadedAttachments: AttachmentItem[] = []
+
+    const contactSummary = [
+      wa ? `WhatsApp: ${wa}` : '',
+      ig ? `Instagram: ${ig}` : '',
+      em ? `Email: ${em}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+
+    const qtyNumber = Math.max(1, Number(quantity) || 1)
 
     try {
       if (isSupabaseConfigured && supabase) {
@@ -76,20 +97,25 @@ export const CustomOrderPage: React.FC = () => {
         }
 
         const fullDesc = [
-          `Tipo/Categoria: ${categoryHint}`,
-          dimensions.trim() ? `Dimensões/Notas: ${dimensions.trim()}` : '',
+          `Tipo de peça: ${categoryHint}`,
+          `Quantidade: ${qtyNumber}`,
+          sizeText.trim() ? `Tamanho: ${sizeText.trim()}` : '',
+          colorsText.trim() ? `Cores: ${colorsText.trim()}` : '',
+          materialText.trim() ? `Material: ${materialText.trim()}` : '',
+          `Contactos: ${contactSummary}`,
+          '',
           description.trim(),
         ]
-          .filter(Boolean)
+          .filter((line) => line !== '')
           .join('\n')
 
         const { error: insertError } = await supabase.from('orders').insert({
           order_code: generatedCode,
           customer_name: customerName.trim(),
-          customer_contact: customerContact.trim(),
+          customer_contact: contactSummary,
           origin: 'Site',
           is_custom: true,
-          product_name: `${categoryHint} — ${customerName.trim()}`,
+          product_name: `${categoryHint} (x${qtyNumber}) — ${customerName.trim()}`,
           description: fullDesc,
           attachments: uploadedAttachments,
           kanban_stage: 'Orçamento',
@@ -176,8 +202,11 @@ export const CustomOrderPage: React.FC = () => {
             type="button"
             onClick={() => {
               setSubmittedCode(null)
+              setSizeText('')
+              setColorsText('')
+              setMaterialText('')
+              setQuantity('1')
               setDescription('')
-              setDimensions('')
               setFiles([])
             }}
             className="text-xs font-semibold text-slate-500 hover:text-slate-800 underline"
@@ -196,10 +225,11 @@ export const CustomOrderPage: React.FC = () => {
             </div>
           )}
 
+          {/* Nome + Tipo de peça */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                O teu nome *
+                Nome *
               </label>
               <input
                 type="text"
@@ -211,22 +241,6 @@ export const CustomOrderPage: React.FC = () => {
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                WhatsApp, @Instagram ou Email *
-              </label>
-              <input
-                type="text"
-                required
-                value={customerContact}
-                onChange={(e) => setCustomerContact(e.target.value)}
-                placeholder="Ex: +351 91... ou @joaosilva"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
                 Tipo de peça
@@ -244,21 +258,115 @@ export const CustomOrderPage: React.FC = () => {
                 <option value="Peça Funcional / Suporte">Peça Funcional / Suporte</option>
               </select>
             </div>
+          </div>
 
+          {/* Contactos (pelo menos 1 obrigatório) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                Contactos * (preenche pelo menos um)
+              </label>
+              <span className="text-[11px] text-slate-500">WhatsApp, Instagram ou Email</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  WhatsApp
+                </label>
+                <input
+                  type="text"
+                  value={whatsappContact}
+                  onChange={(e) => setWhatsappContact(e.target.value)}
+                  placeholder="Ex: +351 912 345 678"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Instagram
+                </label>
+                <input
+                  type="text"
+                  value={instagramContact}
+                  onChange={(e) => setInstagramContact(e.target.value)}
+                  placeholder="Ex: @teu.utilizador"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Email
+                </label>
+                <input
+                  type="email"
+                  value={emailContact}
+                  onChange={(e) => setEmailContact(e.target.value)}
+                  placeholder="Ex: nome@exemplo.pt"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Tamanho, Cores, Material, Quantidade */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                Tamanho / Cores pretendidas (opcional)
+                Tamanho
               </label>
               <input
                 type="text"
-                value={dimensions}
-                onChange={(e) => setDimensions(e.target.value)}
-                placeholder="Ex: ~15cm altura, preto e dourado"
+                value={sizeText}
+                onChange={(e) => setSizeText(e.target.value)}
+                placeholder="Ex: ~15cm altura"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                Cores
+              </label>
+              <input
+                type="text"
+                value={colorsText}
+                onChange={(e) => setColorsText(e.target.value)}
+                placeholder="Ex: Preto e dourado"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                Material
+              </label>
+              <input
+                type="text"
+                value={materialText}
+                onChange={(e) => setMaterialText(e.target.value)}
+                placeholder="Ex: PLA+, Matte, PETG"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                Quantidade
+              </label>
+              <input
+                type="number"
+                min={1}
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
               />
             </div>
           </div>
 
+          {/* Explica o que pretendes */}
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
               Explica o que pretendes *
