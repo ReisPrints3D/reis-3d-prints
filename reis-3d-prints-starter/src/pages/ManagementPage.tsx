@@ -50,6 +50,8 @@ interface NewsItem {
   created_at?: string
 }
 
+const NEW_OPTION_VALUE = '__NEW_OPTION__'
+
 const DEMO_NEWS: NewsItem[] = [
   {
     id: 'demo-news-1',
@@ -75,6 +77,41 @@ const DEMO_NEWS: NewsItem[] = [
 
 const EXPECTED_PIN = import.meta.env.VITE_GESTAO_PIN || 'r3dp2026'
 
+const getProductSubcat = (p: CatalogProduct): string =>
+  (p.subcategory || p.sub_category || '').trim()
+
+const splitMaterialAndColors = (raw?: string | null): { material: string; colors: string } => {
+  const value = (raw || '').trim()
+  if (!value) return { material: 'PLA+', colors: '' }
+
+  if (value.includes('|')) {
+    const [mat, ...rest] = value.split('|')
+    return {
+      material: mat.trim() || 'PLA+',
+      colors: rest.join('|').trim(),
+    }
+  }
+
+  const parts = value.split('·').map((s) => s.trim()).filter(Boolean)
+  if (parts.length >= 2) {
+    return {
+      material: parts[0],
+      colors: parts.slice(1).join(' · '),
+    }
+  }
+
+  return { material: value, colors: '' }
+}
+
+const joinMaterialAndColors = (material: string, colors: string): string | null => {
+  const mat = material.trim()
+  const col = colors.trim()
+  if (mat && col) return `${mat} | ${col}`
+  if (mat) return mat
+  if (col) return `Cores: ${col}`
+  return null
+}
+
 export const ManagementPage: React.FC = () => {
   const [unlocked, setUnlocked] = useState<boolean>(() => {
     return sessionStorage.getItem('r3dp_gestao_ok') === '1'
@@ -87,6 +124,8 @@ export const ManagementPage: React.FC = () => {
   const [products, setProducts] = useState<CatalogProduct[]>(DEMO_PRODUCTS)
   const [orders, setOrders] = useState<Order[]>(DEMO_ORDERS)
   const [newsList, setNewsList] = useState<NewsItem[]>(DEMO_NEWS)
+  const [customCategories, setCustomCategories] = useState<string[]>([])
+  const [customSubcategories, setCustomSubcategories] = useState<string[]>([])
   const [toast, setToast] = useState<string | null>(null)
 
   // New Product Form
@@ -95,9 +134,16 @@ export const ManagementPage: React.FC = () => {
     BRAND_CONFIG.categories.filter((c) => c !== 'Personalizados')[0] ||
       BRAND_CONFIG.categories[0]
   )
+  const [creatingNewCat, setCreatingNewCat] = useState(false)
+  const [newCatInput, setNewCatInput] = useState('')
+
   const [newProdSubcat, setNewProdSubcat] = useState('')
+  const [creatingNewSubcat, setCreatingNewSubcat] = useState(false)
+  const [newSubcatInput, setNewSubcatInput] = useState('')
+
+  const [newProdMaterial, setNewProdMaterial] = useState('PLA+')
+  const [newProdColors, setNewProdColors] = useState('')
   const [newProdDesc, setNewProdDesc] = useState('')
-  const [newProdMat, setNewProdMat] = useState('PLA+ · Várias cores')
   const [newProdImg, setNewProdImg] = useState('')
   const [newProdActive, setNewProdActive] = useState(true)
   const [savingProd, setSavingProd] = useState(false)
@@ -107,8 +153,15 @@ export const ManagementPage: React.FC = () => {
   const [editingProdId, setEditingProdId] = useState<string | null>(null)
   const [editProdName, setEditProdName] = useState('')
   const [editProdCat, setEditProdCat] = useState(BRAND_CONFIG.categories[0])
+  const [editingCreatingNewCat, setEditingCreatingNewCat] = useState(false)
+  const [editNewCatInput, setEditNewCatInput] = useState('')
+
   const [editProdSubcat, setEditProdSubcat] = useState('')
-  const [editProdMat, setEditProdMat] = useState('')
+  const [editingCreatingNewSubcat, setEditingCreatingNewSubcat] = useState(false)
+  const [editNewSubcatInput, setEditNewSubcatInput] = useState('')
+
+  const [editProdMaterial, setEditProdMaterial] = useState('')
+  const [editProdColors, setEditProdColors] = useState('')
   const [editProdImg, setEditProdImg] = useState('')
   const [editProdDesc, setEditProdDesc] = useState('')
   const [editProdActive, setEditProdActive] = useState(true)
@@ -150,6 +203,45 @@ export const ManagementPage: React.FC = () => {
     setToast(msg)
     setTimeout(() => setToast(null), 3200)
   }
+
+  const categoryOptions = useMemo(() => {
+    const base = BRAND_CONFIG.categories.filter((c) => c !== 'Personalizados')
+    const set = new Set<string>(base)
+    customCategories.forEach((c) => {
+      if (c.trim()) set.add(c.trim())
+    })
+    products.forEach((p) => {
+      if (p.category && p.category.trim() && p.category !== 'Personalizados') {
+        set.add(p.category.trim())
+      }
+    })
+    return Array.from(set)
+  }, [products, customCategories])
+
+  const getSubcategoryOptionsForCategory = (categoryName: string): string[] => {
+    const set = new Set<string>()
+    customSubcategories.forEach((s) => {
+      if (s.trim()) set.add(s.trim())
+    })
+    products.forEach((p) => {
+      const sub = getProductSubcat(p)
+      if (!sub) return
+      if (!categoryName || p.category === categoryName) {
+        set.add(sub)
+      }
+    })
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt'))
+  }
+
+  const newSubcatOptions = useMemo(
+    () => getSubcategoryOptionsForCategory(newProdCat),
+    [products, customSubcategories, newProdCat]
+  )
+
+  const editSubcatOptions = useMemo(
+    () => getSubcategoryOptionsForCategory(editProdCat),
+    [products, customSubcategories, editProdCat]
+  )
 
   const refreshData = async () => {
     if (!isSupabaseConfigured || !supabase) return
@@ -280,19 +372,53 @@ export const ManagementPage: React.FC = () => {
     }
   }
 
+  const resolveFinalCategory = (
+    selectedCat: string,
+    creatingNew: boolean,
+    newInput: string
+  ): string => {
+    if (creatingNew && newInput.trim()) {
+      const clean = newInput.trim()
+      setCustomCategories((prev) => (prev.includes(clean) ? prev : [...prev, clean]))
+      return clean
+    }
+    return selectedCat
+  }
+
+  const resolveFinalSubcategory = (
+    selectedSub: string,
+    creatingNew: boolean,
+    newInput: string
+  ): string | null => {
+    if (creatingNew) {
+      const clean = newInput.trim()
+      if (!clean) return null
+      setCustomSubcategories((prev) => (prev.includes(clean) ? prev : [...prev, clean]))
+      return clean
+    }
+    return selectedSub.trim() || null
+  }
+
   // Product CRUD
   const handleAddProduct = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newProdName.trim()) return
     setSavingProd(true)
 
-    const subcatValue = newProdSubcat.trim() || null
+    const finalCategory = resolveFinalCategory(newProdCat, creatingNewCat, newCatInput)
+    const subcatValue = resolveFinalSubcategory(
+      newProdSubcat,
+      creatingNewSubcat,
+      newSubcatInput
+    )
+    const combinedMatColors = joinMaterialAndColors(newProdMaterial, newProdColors)
+
     const payload: Record<string, any> = {
       name: newProdName.trim(),
-      category: newProdCat,
+      category: finalCategory,
       subcategory: subcatValue,
       description: newProdDesc.trim() || null,
-      materials_colors: newProdMat.trim() || null,
+      materials_colors: combinedMatColors,
       image_url: newProdImg.trim() || null,
       active: newProdActive,
       featured: false,
@@ -306,7 +432,6 @@ export const ManagementPage: React.FC = () => {
           .select()
           .single()
 
-        // Fallback caso a coluna subcategory não exista ainda na tabela products
         if (error && error.message?.toLowerCase().includes('subcategory')) {
           const { subcategory: _omit, ...withoutSub } = payload
           const retry = await supabase
@@ -337,7 +462,13 @@ export const ManagementPage: React.FC = () => {
       }
 
       setNewProdName('')
+      setNewProdCat(finalCategory)
+      setCreatingNewCat(false)
+      setNewCatInput('')
       setNewProdSubcat('')
+      setCreatingNewSubcat(false)
+      setNewSubcatInput('')
+      setNewProdColors('')
       setNewProdDesc('')
       setNewProdImg('')
       showToast('Produto guardado e sincronizado com o site!')
@@ -349,11 +480,17 @@ export const ManagementPage: React.FC = () => {
   }
 
   const startEditingProduct = (prod: CatalogProduct) => {
+    const parsed = splitMaterialAndColors(prod.materials_colors)
     setEditingProdId(prod.id)
     setEditProdName(prod.name)
     setEditProdCat(prod.category)
-    setEditProdSubcat(prod.subcategory || prod.sub_category || '')
-    setEditProdMat(prod.materials_colors || '')
+    setEditingCreatingNewCat(false)
+    setEditNewCatInput('')
+    setEditProdSubcat(getProductSubcat(prod))
+    setEditingCreatingNewSubcat(false)
+    setEditNewSubcatInput('')
+    setEditProdMaterial(parsed.material)
+    setEditProdColors(parsed.colors)
     setEditProdImg(prod.image_url || '')
     setEditProdDesc(prod.description || '')
     setEditProdActive(Boolean(prod.active))
@@ -362,8 +499,13 @@ export const ManagementPage: React.FC = () => {
   const cancelEditingProduct = () => {
     setEditingProdId(null)
     setEditProdName('')
+    setEditingCreatingNewCat(false)
+    setEditNewCatInput('')
     setEditProdSubcat('')
-    setEditProdMat('')
+    setEditingCreatingNewSubcat(false)
+    setEditNewSubcatInput('')
+    setEditProdMaterial('')
+    setEditProdColors('')
     setEditProdImg('')
     setEditProdDesc('')
   }
@@ -373,12 +515,23 @@ export const ManagementPage: React.FC = () => {
     if (!editProdName.trim()) return
     setSavingEditProd(true)
 
-    const subcatValue = editProdSubcat.trim() || null
+    const finalCategory = resolveFinalCategory(
+      editProdCat,
+      editingCreatingNewCat,
+      editNewCatInput
+    )
+    const subcatValue = resolveFinalSubcategory(
+      editProdSubcat,
+      editingCreatingNewSubcat,
+      editNewSubcatInput
+    )
+    const combinedMatColors = joinMaterialAndColors(editProdMaterial, editProdColors)
+
     const updatedFields: Record<string, any> = {
       name: editProdName.trim(),
-      category: editProdCat,
+      category: finalCategory,
       subcategory: subcatValue,
-      materials_colors: editProdMat.trim() || null,
+      materials_colors: combinedMatColors,
       image_url: editProdImg.trim() || null,
       description: editProdDesc.trim() || null,
       active: editProdActive,
@@ -1266,7 +1419,7 @@ export const ManagementPage: React.FC = () => {
                 Adicionar novo produto
               </h2>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 <input
                   type="text"
                   required
@@ -1276,35 +1429,104 @@ export const ManagementPage: React.FC = () => {
                   className="px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
                 />
 
-                <select
-                  value={newProdCat}
-                  onChange={(e) => setNewProdCat(e.target.value)}
-                  className="px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
-                >
-                  {BRAND_CONFIG.categories
-                    .filter((c) => c !== 'Personalizados')
-                    .map((cat) => (
+                {/* Categoria: escolher existente ou adicionar nova */}
+                <div className="space-y-1.5">
+                  <select
+                    value={creatingNewCat ? NEW_OPTION_VALUE : newProdCat}
+                    onChange={(e) => {
+                      if (e.target.value === NEW_OPTION_VALUE) {
+                        setCreatingNewCat(true)
+                        setNewCatInput('')
+                      } else {
+                        setCreatingNewCat(false)
+                        setNewProdCat(e.target.value)
+                      }
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
+                  >
+                    {categoryOptions.map((cat) => (
                       <option key={cat} value={cat}>
                         {cat}
                       </option>
                     ))}
-                </select>
+                    <option value={NEW_OPTION_VALUE}>+ Nova categoria...</option>
+                  </select>
 
-                <input
-                  type="text"
-                  value={newProdSubcat}
-                  onChange={(e) => setNewProdSubcat(e.target.value)}
-                  placeholder="Subcategoria (opcional)"
-                  className="px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-                />
+                  {creatingNewCat && (
+                    <input
+                      type="text"
+                      required
+                      value={newCatInput}
+                      onChange={(e) => setNewCatInput(e.target.value)}
+                      placeholder="Escreve a nova categoria..."
+                      className="w-full px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50/40 text-sm"
+                    />
+                  )}
+                </div>
 
-                <input
-                  type="text"
-                  value={newProdMat}
-                  onChange={(e) => setNewProdMat(e.target.value)}
-                  placeholder="Materiais / cores (ex: PLA Branco)"
-                  className="px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-                />
+                {/* Subcategoria: escolher existente ou adicionar nova */}
+                <div className="space-y-1.5">
+                  <select
+                    value={creatingNewSubcat ? NEW_OPTION_VALUE : newProdSubcat}
+                    onChange={(e) => {
+                      if (e.target.value === NEW_OPTION_VALUE) {
+                        setCreatingNewSubcat(true)
+                        setNewSubcatInput('')
+                      } else {
+                        setCreatingNewSubcat(false)
+                        setNewProdSubcat(e.target.value)
+                      }
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
+                  >
+                    <option value="">Sem subcategoria</option>
+                    {newSubcatOptions.map((sub) => (
+                      <option key={sub} value={sub}>
+                        {sub}
+                      </option>
+                    ))}
+                    <option value={NEW_OPTION_VALUE}>+ Nova subcategoria...</option>
+                  </select>
+
+                  {creatingNewSubcat && (
+                    <input
+                      type="text"
+                      value={newSubcatInput}
+                      onChange={(e) => setNewSubcatInput(e.target.value)}
+                      placeholder="Escreve a nova subcategoria..."
+                      className="w-full px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50/40 text-sm"
+                    />
+                  )}
+                </div>
+              </div>
+
+              {/* Material e Cores separados */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Material
+                  </label>
+                  <input
+                    type="text"
+                    value={newProdMaterial}
+                    onChange={(e) => setNewProdMaterial(e.target.value)}
+                    placeholder="Ex: PLA+, PETG, PLA Matte"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Cores
+                  </label>
+                  <input
+                    type="text"
+                    value={newProdColors}
+                    onChange={(e) => setNewProdColors(e.target.value)}
+                    placeholder="Ex: Branco, Preto e Dourado"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
@@ -1390,7 +1612,7 @@ export const ManagementPage: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {products.map((prod) => {
                 const isEditing = editingProdId === prod.id
-                const subcatLabel = prod.subcategory || prod.sub_category || ''
+                const subcatLabel = getProductSubcat(prod)
 
                 if (isEditing) {
                   return (
@@ -1423,36 +1645,93 @@ export const ManagementPage: React.FC = () => {
                       />
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <select
-                          value={editProdCat}
-                          onChange={(e) => setEditProdCat(e.target.value)}
-                          className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
-                        >
-                          {BRAND_CONFIG.categories
-                            .filter((c) => c !== 'Personalizados')
-                            .map((cat) => (
+                        <div className="space-y-1">
+                          <select
+                            value={editingCreatingNewCat ? NEW_OPTION_VALUE : editProdCat}
+                            onChange={(e) => {
+                              if (e.target.value === NEW_OPTION_VALUE) {
+                                setEditingCreatingNewCat(true)
+                                setEditNewCatInput('')
+                              } else {
+                                setEditingCreatingNewCat(false)
+                                setEditProdCat(e.target.value)
+                              }
+                            }}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                          >
+                            {categoryOptions.map((cat) => (
                               <option key={cat} value={cat}>
                                 {cat}
                               </option>
                             ))}
-                        </select>
+                            <option value={NEW_OPTION_VALUE}>+ Nova categoria...</option>
+                          </select>
+                          {editingCreatingNewCat && (
+                            <input
+                              type="text"
+                              required
+                              value={editNewCatInput}
+                              onChange={(e) => setEditNewCatInput(e.target.value)}
+                              placeholder="Nova categoria..."
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50/40 text-xs"
+                            />
+                          )}
+                        </div>
 
+                        <div className="space-y-1">
+                          <select
+                            value={
+                              editingCreatingNewSubcat ? NEW_OPTION_VALUE : editProdSubcat
+                            }
+                            onChange={(e) => {
+                              if (e.target.value === NEW_OPTION_VALUE) {
+                                setEditingCreatingNewSubcat(true)
+                                setEditNewSubcatInput('')
+                              } else {
+                                setEditingCreatingNewSubcat(false)
+                                setEditProdSubcat(e.target.value)
+                              }
+                            }}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                          >
+                            <option value="">Sem subcategoria</option>
+                            {editSubcatOptions.map((sub) => (
+                              <option key={sub} value={sub}>
+                                {sub}
+                              </option>
+                            ))}
+                            <option value={NEW_OPTION_VALUE}>
+                              + Nova subcategoria...
+                            </option>
+                          </select>
+                          {editingCreatingNewSubcat && (
+                            <input
+                              type="text"
+                              value={editNewSubcatInput}
+                              onChange={(e) => setEditNewSubcatInput(e.target.value)}
+                              placeholder="Nova subcategoria..."
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50/40 text-xs"
+                            />
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <input
                           type="text"
-                          value={editProdSubcat}
-                          onChange={(e) => setEditProdSubcat(e.target.value)}
-                          placeholder="Subcategoria"
+                          value={editProdMaterial}
+                          onChange={(e) => setEditProdMaterial(e.target.value)}
+                          placeholder="Material (ex: PLA+)"
+                          className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={editProdColors}
+                          onChange={(e) => setEditProdColors(e.target.value)}
+                          placeholder="Cores (ex: Preto, Dourado)"
                           className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
                         />
                       </div>
-
-                      <input
-                        type="text"
-                        value={editProdMat}
-                        onChange={(e) => setEditProdMat(e.target.value)}
-                        placeholder="Materiais / cores"
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                      />
 
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
@@ -1552,6 +1831,11 @@ export const ManagementPage: React.FC = () => {
                         <h3 className="font-bold text-slate-900 text-sm truncate">
                           {prod.name}
                         </h3>
+                        {prod.materials_colors && (
+                          <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                            {prod.materials_colors}
+                          </p>
+                        )}
                         <p className="text-xs text-slate-500 line-clamp-2 mt-0.5">
                           {prod.description || 'Sem descrição'}
                         </p>
