@@ -480,7 +480,7 @@ export const ManagementPage: React.FC = () => {
 
   const showToast = (msg: string) => {
     setToast(msg)
-    setTimeout(() => setToast(null), 3200)
+    setTimeout(() => setToast(null), 4000)
   }
 
   useEffect(() => {
@@ -609,7 +609,10 @@ export const ManagementPage: React.FC = () => {
         }))
       )
     }
-    if (!optError && optData && optData.length > 0) {
+    if (optError) {
+      console.error('Erro ao ler catalog_options:', optError)
+      showToast(`Aviso catalog_options: ${optError.message}`)
+    } else if (optData && optData.length > 0) {
       const dbMats = (optData as any[])
         .filter((o) => o.kind === 'material')
         .map((o) => String(o.name))
@@ -641,25 +644,37 @@ export const ManagementPage: React.FC = () => {
     e.preventDefault()
     const clean = newMaterialInput.trim()
     if (!clean) return
-    setMaterialsList((prev) => (prev.includes(clean) ? prev : [...prev, clean]))
-    setNewMaterialInput('')
+
     if (isSupabaseConfigured && supabase) {
-      await supabase
+      const { error } = await supabase
         .from('catalog_options')
         .upsert({ kind: 'material', name: clean }, { onConflict: 'kind,name' })
+      if (error) {
+        console.error('Erro ao guardar material:', error)
+        showToast(`Erro Supabase: ${error.message}`)
+        return
+      }
     }
+
+    setMaterialsList((prev) => (prev.includes(clean) ? prev : [...prev, clean]))
+    setNewMaterialInput('')
     showToast('Material guardado!')
   }
 
   const handleRemoveMaterialOption = async (mat: string) => {
-    setMaterialsList((prev) => prev.filter((m) => m !== mat))
     if (isSupabaseConfigured && supabase) {
-      await supabase
+      const { error } = await supabase
         .from('catalog_options')
         .delete()
         .eq('kind', 'material')
         .eq('name', mat)
+      if (error) {
+        console.error('Erro ao remover material:', error)
+        showToast(`Erro Supabase: ${error.message}`)
+        return
+      }
     }
+    setMaterialsList((prev) => prev.filter((m) => m !== mat))
     showToast('Material removido')
   }
 
@@ -667,25 +682,37 @@ export const ManagementPage: React.FC = () => {
     e.preventDefault()
     const clean = newColorInput.trim()
     if (!clean) return
-    setColorsList((prev) => (prev.includes(clean) ? prev : [...prev, clean]))
-    setNewColorInput('')
+
     if (isSupabaseConfigured && supabase) {
-      await supabase
+      const { error } = await supabase
         .from('catalog_options')
         .upsert({ kind: 'color', name: clean }, { onConflict: 'kind,name' })
+      if (error) {
+        console.error('Erro ao guardar cor:', error)
+        showToast(`Erro Supabase: ${error.message}`)
+        return
+      }
     }
+
+    setColorsList((prev) => (prev.includes(clean) ? prev : [...prev, clean]))
+    setNewColorInput('')
     showToast('Cor guardada!')
   }
 
   const handleRemoveColorOption = async (col: string) => {
-    setColorsList((prev) => prev.filter((c) => c !== col))
     if (isSupabaseConfigured && supabase) {
-      await supabase
+      const { error } = await supabase
         .from('catalog_options')
         .delete()
         .eq('kind', 'color')
         .eq('name', col)
+      if (error) {
+        console.error('Erro ao remover cor:', error)
+        showToast(`Erro Supabase: ${error.message}`)
+        return
+      }
     }
+    setColorsList((prev) => prev.filter((c) => c !== col))
     showToast('Cor removida')
   }
 
@@ -732,7 +759,6 @@ export const ManagementPage: React.FC = () => {
     const unitCost = totalCost / pieces
     const unitSalePrice = salePrice / pieces
 
-    // Lucro real caso o utilizador defina manualmente o preço (retângulo vermelho)
     const customProfitPercent =
       totalCost > 0 ? ((customPrice - totalCost) / totalCost) * 100 : 0
     const customProfitEuro = customPrice - totalCost
@@ -1783,7 +1809,6 @@ export const ManagementPage: React.FC = () => {
     })
   }, [products, prodFilterCat, prodFilterSubcat, prodFilterStatus, prodFilterText])
 
-  // Dados do Calendário
   const monthLabel = new Date(calYear, calMonth, 1).toLocaleDateString('pt-PT', {
     month: 'long',
     year: 'numeric',
@@ -3339,7 +3364,8 @@ export const ManagementPage: React.FC = () => {
                       </span>
                       <span className="text-xs text-slate-500">
                         {calcResult.customProfitEuro >= 0 ? '+' : ''}
-                        {calcResult.customProfitEuro.toFixed(2)} € ({calcResult.customUnitSalePrice.toFixed(2)} €/peça)
+                        {calcResult.customProfitEuro.toFixed(2)} € (
+                        {calcResult.customUnitSalePrice.toFixed(2)} €/peça)
                       </span>
                     </div>
                     <span
