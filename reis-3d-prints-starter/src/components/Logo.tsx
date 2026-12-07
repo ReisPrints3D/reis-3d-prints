@@ -6,7 +6,7 @@ interface LogoProps {
 }
 
 export const Logo: React.FC<LogoProps> = ({
-  className = 'h-9 w-auto text-slate-900',
+  className = 'h-16 w-auto text-slate-900',
   showSubtext = false,
 }) => {
   return (
