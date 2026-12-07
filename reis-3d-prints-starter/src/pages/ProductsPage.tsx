@@ -52,6 +52,7 @@ type ActiveTab =
 interface CatalogProduct extends Product {
   subcategory?: string | null
   sub_category?: string | null
+  active?: boolean
 }
 
 interface CustomerItem {
@@ -147,6 +148,8 @@ const EXPECTED_PIN = import.meta.env.VITE_GESTAO_PIN || 'r3dp2026'
 const getProductSubcat = (p: CatalogProduct): string =>
   (p.subcategory || p.sub_category || '').trim()
 
+const isProductActive = (p: CatalogProduct): boolean => p.active !== false
+
 const splitMaterialAndColors = (raw?: string | null): { material: string; colors: string } => {
   const value = (raw || '').trim()
   if (!value) return { material: 'PLA+', colors: '' }
@@ -198,7 +201,7 @@ export const ManagementPage: React.FC = () => {
   const [customSubcategories, setCustomSubcategories] = useState<string[]>([])
   const [toast, setToast] = useState<string | null>(null)
 
-  // Filtros avançados de Produtos (para catálogos grandes / +100 modelos)
+  // Filtros avançados de Produtos
   const [prodFilterCat, setProdFilterCat] = useState<string>('Todas')
   const [prodFilterSubcat, setProdFilterSubcat] = useState<string>('Todas')
   const [prodFilterText, setProdFilterText] = useState<string>('')
@@ -214,7 +217,6 @@ export const ManagementPage: React.FC = () => {
   const [supName, setSupName] = useState('')
   const [supContact, setSupContact] = useState('')
   const [supSpecialty, setSupSpecialty] = useState('PLA / PETG')
-  const [supNotes, setSupNotes] = useState('')
 
   // Nova Compra
   const [showNewPurchaseForm, setShowNewPurchaseForm] = useState(false)
@@ -268,16 +270,6 @@ export const ManagementPage: React.FC = () => {
   const [newNewsActive, setNewNewsActive] = useState(true)
   const [savingNews, setSavingNews] = useState(false)
   const [uploadingNewsImg, setUploadingNewsImg] = useState(false)
-
-  // Edit News State
-  const [editingNewsId, setEditingNewsId] = useState<string | null>(null)
-  const [editNewsTitle, setEditNewsTitle] = useState('')
-  const [editNewsTag, setEditNewsTag] = useState('')
-  const [editNewsSummary, setEditNewsSummary] = useState('')
-  const [editNewsImg, setEditNewsImg] = useState('')
-  const [editNewsActive, setEditNewsActive] = useState(true)
-  const [savingEditNews, setSavingEditNews] = useState(false)
-  const [uploadingEditNewsImg, setUploadingEditNewsImg] = useState(false)
 
   // New Order Form
   const [showNewOrder, setShowNewOrder] = useState(false)
@@ -486,7 +478,6 @@ export const ManagementPage: React.FC = () => {
     return data.publicUrl
   }
 
-  // Product Image Handlers
   const handleNewProductImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
@@ -552,7 +543,6 @@ export const ManagementPage: React.FC = () => {
     return selectedSub.trim() || null
   }
 
-  // Product CRUD
   const handleAddProduct = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newProdName.trim()) return
@@ -650,7 +640,7 @@ export const ManagementPage: React.FC = () => {
     setEditProdColors(parsed.colors)
     setEditProdImg(prod.image_url || '')
     setEditProdDesc(prod.description || '')
-    setEditProdActive(Boolean(prod.active))
+    setEditProdActive(isProductActive(prod))
   }
 
   const cancelEditingProduct = () => {
@@ -746,7 +736,7 @@ export const ManagementPage: React.FC = () => {
   }
 
   const toggleProductActive = async (prod: CatalogProduct) => {
-    const nextState = !prod.active
+    const nextState = !isProductActive(prod)
     setProducts((prev) =>
       prev.map((p) => (p.id === prod.id ? { ...p, active: nextState } : p))
     )
@@ -775,7 +765,6 @@ export const ManagementPage: React.FC = () => {
     showToast('Produto removido')
   }
 
-  // News Image & CRUD Handlers
   const handleNewNewsImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
@@ -790,24 +779,6 @@ export const ManagementPage: React.FC = () => {
       showToast(err?.message || 'Erro ao carregar imagem')
     } finally {
       setUploadingNewsImg(false)
-      e.target.value = ''
-    }
-  }
-
-  const handleEditNewsImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    setUploadingEditNewsImg(true)
-    try {
-      const url = await uploadImageToBucket(file, 'noticias')
-      if (url) {
-        setEditNewsImg(url)
-        showToast('Nova imagem da notícia carregada!')
-      }
-    } catch (err: any) {
-      showToast(err?.message || 'Erro ao carregar imagem')
-    } finally {
-      setUploadingEditNewsImg(false)
       e.target.value = ''
     }
   }
@@ -866,72 +837,6 @@ export const ManagementPage: React.FC = () => {
     }
   }
 
-  const startEditingNews = (item: NewsItem) => {
-    setEditingNewsId(item.id)
-    setEditNewsTitle(item.title)
-    setEditNewsTag(item.tag || 'Novidade')
-    setEditNewsSummary(item.summary)
-    setEditNewsImg(item.image_url || '')
-    setEditNewsActive(Boolean(item.active))
-  }
-
-  const cancelEditingNews = () => {
-    setEditingNewsId(null)
-    setEditNewsTitle('')
-    setEditNewsTag('')
-    setEditNewsSummary('')
-    setEditNewsImg('')
-  }
-
-  const handleSaveEditedNews = async (e: React.FormEvent, item: NewsItem) => {
-    e.preventDefault()
-    if (!editNewsTitle.trim() || !editNewsSummary.trim()) return
-    setSavingEditNews(true)
-
-    const updatedFields = {
-      title: editNewsTitle.trim(),
-      tag: editNewsTag.trim() || 'Novidade',
-      summary: editNewsSummary.trim(),
-      image_url: editNewsImg.trim() || null,
-      active: editNewsActive,
-    }
-
-    try {
-      if (
-        isSupabaseConfigured &&
-        supabase &&
-        !item.id.startsWith('demo-news-') &&
-        !item.id.startsWith('local-news-')
-      ) {
-        const { data, error } = await supabase
-          .from('news')
-          .update(updatedFields)
-          .eq('id', item.id)
-          .select()
-          .single()
-        if (!error && data) {
-          setNewsList((prev) =>
-            prev.map((n) => (n.id === item.id ? (data as NewsItem) : n))
-          )
-        } else {
-          setNewsList((prev) =>
-            prev.map((n) => (n.id === item.id ? { ...n, ...updatedFields } : n))
-          )
-        }
-      } else {
-        setNewsList((prev) =>
-          prev.map((n) => (n.id === item.id ? { ...n, ...updatedFields } : n))
-        )
-      }
-      setEditingNewsId(null)
-      showToast('Notícia atualizada!')
-    } catch (err: any) {
-      showToast(err?.message || 'Erro ao atualizar notícia')
-    } finally {
-      setSavingEditNews(false)
-    }
-  }
-
   const toggleNewsActive = async (item: NewsItem) => {
     const nextState = !item.active
     setNewsList((prev) =>
@@ -950,7 +855,6 @@ export const ManagementPage: React.FC = () => {
 
   const handleDeleteNews = async (item: NewsItem) => {
     setNewsList((prev) => prev.filter((n) => n.id !== item.id))
-    if (editingNewsId === item.id) setEditingNewsId(null)
     if (
       isSupabaseConfigured &&
       supabase &&
@@ -962,13 +866,12 @@ export const ManagementPage: React.FC = () => {
     showToast('Notícia removida')
   }
 
-  // Orders Handlers
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!ordCustomer.trim() || !ordContact.trim()) return
 
     const code = `R3DP-${String(Math.floor(1000 + Math.random() * 9000))}`
-    const newOrderPayload = {
+    const newOrderPayload: Record<string, any> = {
       order_code: code,
       customer_name: ordCustomer.trim(),
       customer_contact: ordContact.trim(),
@@ -1007,7 +910,7 @@ export const ManagementPage: React.FC = () => {
       setOrders((prev) => [
         {
           id: `ord-${Date.now()}`,
-          ...newOrderPayload,
+          ...(newOrderPayload as Order),
           created_at: new Date().toISOString(),
         },
         ...prev,
@@ -1018,6 +921,7 @@ export const ManagementPage: React.FC = () => {
     setOrdContact('')
     setOrdProduct('')
     setOrdDesc('')
+    setOrdDueDate('')
     setOrdTotal('0')
     setOrdCost('0')
     setShowNewOrder(false)
@@ -1034,7 +938,7 @@ export const ManagementPage: React.FC = () => {
     setEditOrdStage(ord.kanban_stage)
     setEditOrdPayment(ord.payment_status)
     setEditOrdPriority(ord.priority)
-    setEditOrdDueDate(ord.due_date || '')
+    setEditOrdDueDate((ord as any).due_date || '')
     setEditOrdTotal(String(ord.total_amount ?? 0))
     setEditOrdCost(String(ord.cost_amount ?? 0))
   }
@@ -1043,7 +947,7 @@ export const ManagementPage: React.FC = () => {
     e.preventDefault()
     if (!editOrdCustomer.trim() || !editOrdContact.trim()) return
 
-    const updatedFields = {
+    const updatedFields: Record<string, any> = {
       customer_name: editOrdCustomer.trim(),
       customer_contact: editOrdContact.trim(),
       origin: editOrdOrigin,
@@ -1066,7 +970,7 @@ export const ManagementPage: React.FC = () => {
     }
 
     setEditingOrderId(null)
-    showToast(`Encomenda ${ord.order_code || ''} atualizada!`)
+    showToast(`Encomenda ${(ord as any).order_code || ''} atualizada!`)
   }
 
   const updateOrderStage = async (orderId: string, stage: KanbanStage) => {
@@ -1089,7 +993,6 @@ export const ManagementPage: React.FC = () => {
     showToast(`Pagamento: ${payment}`)
   }
 
-  // Clientes, Fornecedores e Compras (preparados para ligação à BD no próximo passo)
   const handleAddCustomer = (e: React.FormEvent) => {
     e.preventDefault()
     if (!custName.trim() || !custContact.trim()) return
@@ -1119,13 +1022,11 @@ export const ManagementPage: React.FC = () => {
         name: supName.trim(),
         contact: supContact.trim() || undefined,
         specialty: supSpecialty.trim() || undefined,
-        notes: supNotes.trim() || undefined,
       },
       ...prev,
     ])
     setSupName('')
     setSupContact('')
-    setSupNotes('')
     showToast('Fornecedor adicionado!')
   }
 
@@ -1208,7 +1109,7 @@ export const ManagementPage: React.FC = () => {
     if (!q) return true
     return (
       o.customer_name.toLowerCase().includes(q) ||
-      (o.order_code || '').toLowerCase().includes(q) ||
+      String((o as any).order_code || '').toLowerCase().includes(q) ||
       (o.product_name || '').toLowerCase().includes(q) ||
       o.customer_contact.toLowerCase().includes(q)
     )
@@ -1260,7 +1161,6 @@ export const ManagementPage: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#f8f9fb] text-slate-900 flex flex-col lg:flex-row">
-      {/* Sidebar organizada por áreas */}
       <aside className="w-full lg:w-64 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 p-4 lg:p-5 flex flex-col justify-between gap-5">
         <div className="space-y-5">
           <div className="flex items-center justify-between">
@@ -1274,7 +1174,6 @@ export const ManagementPage: React.FC = () => {
             </Link>
           </div>
 
-          {/* GERAL */}
           <div className="space-y-1">
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2.5 mb-1">
               Geral
@@ -1322,7 +1221,6 @@ export const ManagementPage: React.FC = () => {
             </button>
           </div>
 
-          {/* COMERCIAL */}
           <div className="space-y-1">
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2.5 mb-1">
               Comercial
@@ -1345,7 +1243,6 @@ export const ManagementPage: React.FC = () => {
             </button>
           </div>
 
-          {/* OFICINA & PRODUÇÃO */}
           <div className="space-y-1">
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2.5 mb-1">
               Oficina &amp; Produção
@@ -1368,7 +1265,6 @@ export const ManagementPage: React.FC = () => {
             </button>
           </div>
 
-          {/* INVENTÁRIO & COMPRAS */}
           <div className="space-y-1">
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2.5 mb-1">
               Inventário &amp; Compras
@@ -1399,7 +1295,6 @@ export const ManagementPage: React.FC = () => {
             </button>
           </div>
 
-          {/* SITE */}
           <div className="space-y-1">
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2.5 mb-1">
               Website
@@ -1432,7 +1327,6 @@ export const ManagementPage: React.FC = () => {
         </div>
       </aside>
 
-      {/* Main Workspace */}
       <div className="flex-1 p-4 sm:p-6 lg:p-8 space-y-6 max-w-7xl mx-auto w-full">
         {toast && (
           <div className="fixed bottom-5 right-5 z-50 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-lg">
@@ -1441,7 +1335,6 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* Top Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white border border-slate-200 rounded-2xl p-4">
           <div className="relative flex-1 max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1469,7 +1362,6 @@ export const ManagementPage: React.FC = () => {
           </div>
         </div>
 
-        {/* DASHBOARD */}
         {tab === 'dashboard' && (
           <div className="space-y-6">
             <div>
@@ -1537,7 +1429,6 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* ENCOMENDAS (COM EDIÇÃO DE ENCOMENDAS EXISTENTES) */}
         {tab === 'orders' && (
           <div className="space-y-5">
             <div className="flex items-center justify-between">
@@ -1725,6 +1616,12 @@ export const ManagementPage: React.FC = () => {
                         <option value="Urgente">Prioridade: Urgente</option>
                       </select>
                       <input
+                        type="date"
+                        value={editOrdDueDate}
+                        onChange={(e) => setEditOrdDueDate(e.target.value)}
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                      <input
                         type="number"
                         step="0.01"
                         value={editOrdTotal}
@@ -1745,7 +1642,7 @@ export const ManagementPage: React.FC = () => {
                         value={editOrdDesc}
                         onChange={(e) => setEditOrdDesc(e.target.value)}
                         placeholder="Alterações / notas da encomenda..."
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        className="sm:col-span-3 px-3 py-2 rounded-xl border border-slate-200 text-sm"
                       />
                       <div className="sm:col-span-3 flex justify-end gap-2">
                         <button
@@ -1784,7 +1681,7 @@ export const ManagementPage: React.FC = () => {
                   {filteredOrders.map((ord) => (
                     <tr key={ord.id} className="hover:bg-slate-50/70">
                       <td className="py-3.5 px-4 font-mono text-xs font-semibold text-slate-700">
-                        {ord.order_code || '—'}
+                        {(ord as any).order_code || '—'}
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="font-semibold text-slate-900">{ord.customer_name}</div>
@@ -1849,7 +1746,6 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* CLIENTES (LISTAGEM + NOVO CLIENTE) */}
         {tab === 'customers' && (
           <div className="space-y-5">
             <div className="flex items-center justify-between">
@@ -1938,7 +1834,6 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* PRODUÇÃO (APENAS KANBAN) */}
         {tab === 'kanban' && (
           <div className="space-y-5">
             <div>
@@ -1975,7 +1870,7 @@ export const ManagementPage: React.FC = () => {
                         >
                           <div className="flex items-center justify-between gap-1">
                             <span className="text-[11px] font-mono font-semibold text-slate-500">
-                              {ord.order_code || 'R3DP'}
+                              {(ord as any).order_code || 'R3DP'}
                             </span>
                             {ord.priority === 'Urgente' && (
                               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">
@@ -2012,7 +1907,6 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* CALCULADORA DE CUSTO DE IMPRESSÃO & ESTIMATIVA DE PREÇO */}
         {tab === 'calculator' && (
           <div className="space-y-6">
             <div>
@@ -2174,7 +2068,6 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* PRODUTOS (COM FILTROS PARA CATÁLOGOS GRANDES) */}
         {tab === 'products' && (
           <div className="space-y-6">
             <div>
@@ -2186,7 +2079,6 @@ export const ManagementPage: React.FC = () => {
               </p>
             </div>
 
-            {/* Filtro rápido de gestão para muitos modelos */}
             <div className="bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
               <input
                 type="text"
@@ -2413,6 +2305,7 @@ export const ManagementPage: React.FC = () => {
               {filteredProducts.map((prod) => {
                 const isEditing = editingProdId === prod.id
                 const subcatLabel = getProductSubcat(prod)
+                const activeFlag = isProductActive(prod)
 
                 if (isEditing) {
                   return (
@@ -2624,12 +2517,12 @@ export const ManagementPage: React.FC = () => {
                         type="button"
                         onClick={() => toggleProductActive(prod)}
                         className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg ${
-                          prod.active
+                          activeFlag
                             ? 'bg-emerald-50 text-emerald-700'
                             : 'bg-slate-100 text-slate-500'
                         }`}
                       >
-                        {prod.active ? (
+                        {activeFlag ? (
                           <>
                             <Eye className="w-3.5 h-3.5" />
                             <span>Visível</span>
@@ -2667,7 +2560,6 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* FORNECEDORES */}
         {tab === 'suppliers' && (
           <div className="space-y-6">
             <div>
@@ -2733,7 +2625,6 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* COMPRAS & REPOSIÇÃO */}
         {tab === 'purchases' && (
           <div className="space-y-6">
             <div className="flex items-center justify-between">
@@ -2836,7 +2727,6 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* NOTÍCIAS (HOME) */}
         {tab === 'news' && (
           <div className="space-y-6">
             <div>
@@ -2946,13 +2836,6 @@ export const ManagementPage: React.FC = () => {
                   <h3 className="font-bold text-slate-900 text-sm">{item.title}</h3>
                   <p className="text-xs text-slate-600">{item.summary}</p>
                   <div className="flex justify-end gap-1 pt-2 border-t border-slate-100">
-                    <button
-                      type="button"
-                      onClick={() => startEditingNews(item)}
-                      className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
                     <button
                       type="button"
                       onClick={() => handleDeleteNews(item)}
