@@ -15,6 +15,7 @@ import {
   Search,
   Trash2,
   TrendingUp,
+  Upload,
   Wallet,
 } from 'lucide-react'
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
@@ -54,6 +55,7 @@ export const ManagementPage: React.FC = () => {
   const [newProdImg, setNewProdImg] = useState('')
   const [newProdActive, setNewProdActive] = useState(true)
   const [savingProd, setSavingProd] = useState(false)
+  const [uploadingImg, setUploadingImg] = useState(false)
 
   // New Order Form
   const [showNewOrder, setShowNewOrder] = useState(false)
@@ -129,6 +131,48 @@ export const ManagementPage: React.FC = () => {
       profit,
     }
   }, [orders])
+
+  const handleProductImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    if (!file.type.startsWith('image/')) {
+      showToast('Escolhe um ficheiro de imagem válido (JPG, PNG, WEBP...)')
+      e.target.value = ''
+      return
+    }
+
+    if (!isSupabaseConfigured || !supabase) {
+      showToast('Supabase não configurado — cola um URL ou liga a base de dados.')
+      e.target.value = ''
+      return
+    }
+
+    setUploadingImg(true)
+    try {
+      const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg'
+      const safeName = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
+      const filePath = `produtos/${safeName}`
+
+      const { error: uploadError } = await supabase.storage
+        .from('r3dp-media')
+        .upload(filePath, file, {
+          cacheControl: '3600',
+          upsert: false,
+        })
+
+      if (uploadError) throw uploadError
+
+      const { data } = supabase.storage.from('r3dp-media').getPublicUrl(filePath)
+      setNewProdImg(data.publicUrl)
+      showToast('Foto carregada para o Supabase Storage!')
+    } catch (err: any) {
+      showToast(err?.message || 'Erro ao enviar foto para o Storage')
+    } finally {
+      setUploadingImg(false)
+      e.target.value = ''
+    }
+  }
 
   const handleAddProduct = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -840,21 +884,59 @@ export const ManagementPage: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <input
-                  type="url"
-                  value={newProdImg}
-                  onChange={(e) => setNewProdImg(e.target.value)}
-                  placeholder="URL da foto (ex: link público do Supabase Storage)"
-                  className="px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-                />
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer transition">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>
+                        {uploadingImg ? 'A enviar foto...' : 'Escolher foto do dispositivo'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadingImg}
+                        onChange={handleProductImageUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    {newProdImg && (
+                      <button
+                        type="button"
+                        onClick={() => setNewProdImg('')}
+                        className="text-xs font-medium text-slate-500 hover:text-rose-600"
+                      >
+                        Limpar foto
+                      </button>
+                    )}
+                  </div>
+
+                  <input
+                    type="url"
+                    value={newProdImg}
+                    onChange={(e) => setNewProdImg(e.target.value)}
+                    placeholder="URL da foto (preenchido ao carregar ou cola link direto)"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                  />
+
+                  {newProdImg && (
+                    <div className="flex items-center gap-2.5 pt-1">
+                      <img
+                        src={newProdImg}
+                        alt="Pré-visualização"
+                        className="w-12 h-12 rounded-lg object-cover border border-slate-200 bg-slate-100"
+                      />
+                      <span className="text-xs text-slate-500">Pré-visualização da foto</span>
+                    </div>
+                  )}
+                </div>
 
                 <input
                   type="text"
                   value={newProdDesc}
                   onChange={(e) => setNewProdDesc(e.target.value)}
                   placeholder="Descrição curta da peça..."
-                  className="px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
 
@@ -871,8 +953,8 @@ export const ManagementPage: React.FC = () => {
 
                 <button
                   type="submit"
-                  disabled={savingProd}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition"
+                  disabled={savingProd || uploadingImg}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition disabled:opacity-60"
                 >
                   <Plus className="w-4 h-4" />
                   <span>{savingProd ? 'A guardar...' : 'Guardar Produto'}</span>
