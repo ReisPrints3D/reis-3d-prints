@@ -4,7 +4,10 @@ import {
   ArrowLeft,
   Building2,
   Calculator,
+  Calendar as CalendarIcon,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   Eye,
   EyeOff,
@@ -43,6 +46,7 @@ type ActiveTab =
   | 'orders'
   | 'customers'
   | 'kanban'
+  | 'calendar'
   | 'products'
   | 'suppliers'
   | 'purchases'
@@ -59,6 +63,10 @@ interface CustomerItem {
   id: string
   name: string
   contact: string
+  phone?: string | null
+  whatsapp?: string | null
+  instagram?: string | null
+  email?: string | null
   channel?: string | null
   notes?: string | null
 }
@@ -90,6 +98,13 @@ interface NewsItem {
   created_at?: string
 }
 
+interface FairEventItem {
+  id: string
+  title: string
+  date: string // YYYY-MM-DD
+  location?: string
+}
+
 const NEW_OPTION_VALUE = '__NEW_OPTION__'
 
 const DEMO_CUSTOMERS: CustomerItem[] = [
@@ -97,6 +112,10 @@ const DEMO_CUSTOMERS: CustomerItem[] = [
     id: 'cust-1',
     name: 'Diogo Ferreira',
     contact: '912 345 678',
+    phone: '912 345 678',
+    whatsapp: '912 345 678',
+    instagram: '@diogo.3d',
+    email: '',
     channel: 'WhatsApp',
     notes: 'Prefere PLA Matte e entrega em mão.',
   },
@@ -104,6 +123,10 @@ const DEMO_CUSTOMERS: CustomerItem[] = [
     id: 'cust-2',
     name: 'Mariana Costa',
     contact: '@mariana.costa.ig',
+    phone: '',
+    whatsapp: '',
+    instagram: '@mariana.costa.ig',
+    email: 'mariana@exemplo.pt',
     channel: 'Instagram',
     notes: 'Encomenda peças decorativas e litofanias.',
   },
@@ -182,6 +205,43 @@ const joinMaterialAndColors = (material: string, colors: string): string | null 
   return null
 }
 
+const buildCustomerSummaryContact = (c: {
+  phone?: string | null
+  whatsapp?: string | null
+  instagram?: string | null
+  email?: string | null
+  contact?: string | null
+}): string => {
+  const parts = [
+    c.whatsapp?.trim() ? `WA: ${c.whatsapp.trim()}` : '',
+    c.phone?.trim() && c.phone.trim() !== c.whatsapp?.trim()
+      ? `Tel: ${c.phone.trim()}`
+      : '',
+    c.instagram?.trim() ? `IG: ${c.instagram.trim()}` : '',
+    c.email?.trim() ? c.email.trim() : '',
+  ].filter(Boolean)
+  return parts.length > 0 ? parts.join(' · ') : (c.contact || '').trim()
+}
+
+const toIsoDateKey = (year: number, monthIndex0: number, day: number): string => {
+  const m = String(monthIndex0 + 1).padStart(2, '0')
+  const d = String(day).padStart(2, '0')
+  return `${year}-${m}-${d}`
+}
+
+const getHolidaysForYear = (year: number): Record<string, string> => ({
+  [`${year}-01-01`]: 'Ano Novo',
+  [`${year}-04-25`]: 'Dia da Liberdade',
+  [`${year}-05-01`]: 'Dia do Trabalhador',
+  [`${year}-06-10`]: 'Dia de Portugal',
+  [`${year}-08-15`]: 'Assunção de Nossa Senhora',
+  [`${year}-10-05`]: 'Implantação da República',
+  [`${year}-11-01`]: 'Todos os Santos',
+  [`${year}-12-01`]: 'Restauração da Independência',
+  [`${year}-12-08`]: 'Imaculada Conceição',
+  [`${year}-12-25`]: 'Dia de Natal',
+})
+
 export const ManagementPage: React.FC = () => {
   const [unlocked, setUnlocked] = useState<boolean>(() => {
     return sessionStorage.getItem('r3dp_gestao_ok') === '1'
@@ -201,15 +261,32 @@ export const ManagementPage: React.FC = () => {
   const [customSubcategories, setCustomSubcategories] = useState<string[]>([])
   const [toast, setToast] = useState<string | null>(null)
 
+  // Calendário
+  const [calYear, setCalYear] = useState<number>(2026)
+  const [calMonth, setCalMonth] = useState<number>(11) // Dezembro (0-indexed)
+  const [showDeliveriesOnCal, setShowDeliveriesOnCal] = useState(true)
+  const [showFairsOnCal, setShowFairsOnCal] = useState(true)
+  const [showHolidaysOnCal, setShowHolidaysOnCal] = useState(true)
+  const [fairs, setFairs] = useState<FairEventItem[]>([])
+  const [newFairTitle, setNewFairTitle] = useState('')
+  const [newFairDate, setNewFairDate] = useState('2026-12-19')
+  const [newFairLocation, setNewFairLocation] = useState('')
+
   // Filtros avançados de Produtos
   const [prodFilterCat, setProdFilterCat] = useState<string>('Todas')
   const [prodFilterSubcat, setProdFilterSubcat] = useState<string>('Todas')
+  const [prodFilterStatus, setProdFilterStatus] = useState<'Todos' | 'Ativos' | 'Ocultos'>(
+    'Todos'
+  )
   const [prodFilterText, setProdFilterText] = useState<string>('')
 
-  // Novo Cliente
+  // Novo Cliente (múltiplos contactos)
   const [showNewCustomerForm, setShowNewCustomerForm] = useState(false)
   const [custName, setCustName] = useState('')
-  const [custContact, setCustContact] = useState('')
+  const [custPhone, setCustPhone] = useState('')
+  const [custWhatsapp, setCustWhatsapp] = useState('')
+  const [custInstagram, setCustInstagram] = useState('')
+  const [custEmail, setCustEmail] = useState('')
   const [custChannel, setCustChannel] = useState('WhatsApp')
   const [custNotes, setCustNotes] = useState('')
   const [custSearch, setCustSearch] = useState('')
@@ -217,7 +294,10 @@ export const ManagementPage: React.FC = () => {
   // Editar Cliente
   const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null)
   const [editCustName, setEditCustName] = useState('')
-  const [editCustContact, setEditCustContact] = useState('')
+  const [editCustPhone, setEditCustPhone] = useState('')
+  const [editCustWhatsapp, setEditCustWhatsapp] = useState('')
+  const [editCustInstagram, setEditCustInstagram] = useState('')
+  const [editCustEmail, setEditCustEmail] = useState('')
   const [editCustChannel, setEditCustChannel] = useState('WhatsApp')
   const [editCustNotes, setEditCustNotes] = useState('')
 
@@ -287,6 +367,7 @@ export const ManagementPage: React.FC = () => {
   const [ordContact, setOrdContact] = useState('')
   const [ordOrigin, setOrdOrigin] = useState<OrderOrigin>('WhatsApp')
   const [ordProduct, setOrdProduct] = useState('')
+  const [ordQty, setOrdQty] = useState('1')
   const [ordDesc, setOrdDesc] = useState('')
   const [ordPriority, setOrdPriority] = useState<OrderPriority>('Normal')
   const [ordDueDate, setOrdDueDate] = useState('')
@@ -904,7 +985,7 @@ export const ManagementPage: React.FC = () => {
     const found = customers.find((c) => c.id === customerId)
     if (found) {
       setOrdCustomer(found.name)
-      setOrdContact(found.contact)
+      setOrdContact(buildCustomerSummaryContact(found))
       if (
         found.channel === 'WhatsApp' ||
         found.channel === 'Instagram' ||
@@ -919,6 +1000,10 @@ export const ManagementPage: React.FC = () => {
     e.preventDefault()
     if (!ordCustomer.trim() || !ordContact.trim()) return
 
+    const qtyNum = Math.max(1, Number(ordQty) || 1)
+    const baseProduct = ordProduct.trim() || 'Peça 3D'
+    const finalProductLabel = qtyNum > 1 ? `${qtyNum}x ${baseProduct}` : baseProduct
+
     const code = `R3DP-${String(Math.floor(1000 + Math.random() * 9000))}`
     const newOrderPayload: Record<string, any> = {
       order_code: code,
@@ -926,7 +1011,7 @@ export const ManagementPage: React.FC = () => {
       customer_contact: ordContact.trim(),
       origin: ordOrigin,
       is_custom: false,
-      product_name: ordProduct.trim() || 'Peça 3D',
+      product_name: finalProductLabel,
       description: ordDesc.trim() || null,
       attachments: [],
       kanban_stage: 'Orçamento' as KanbanStage,
@@ -970,6 +1055,7 @@ export const ManagementPage: React.FC = () => {
     setOrdCustomer('')
     setOrdContact('')
     setOrdProduct('')
+    setOrdQty('1')
     setOrdDesc('')
     setOrdDueDate('')
     setOrdTotal('0')
@@ -1043,14 +1129,27 @@ export const ManagementPage: React.FC = () => {
     showToast(`Pagamento: ${payment}`)
   }
 
-  // Clientes CRUD
+  // Clientes CRUD (com múltiplos contactos)
   const handleAddCustomer = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!custName.trim() || !custContact.trim()) return
+    const summary = buildCustomerSummaryContact({
+      phone: custPhone,
+      whatsapp: custWhatsapp,
+      instagram: custInstagram,
+      email: custEmail,
+    })
+    if (!custName.trim() || !summary) {
+      showToast('Preenche o nome e pelo menos um contacto.')
+      return
+    }
 
-    const payload = {
+    const payload: Record<string, any> = {
       name: custName.trim(),
-      contact: custContact.trim(),
+      contact: summary,
+      phone: custPhone.trim() || null,
+      whatsapp: custWhatsapp.trim() || null,
+      instagram: custInstagram.trim() || null,
+      email: custEmail.trim() || null,
       channel: custChannel,
       notes: custNotes.trim() || null,
     }
@@ -1062,16 +1161,25 @@ export const ManagementPage: React.FC = () => {
         .select()
         .single()
       if (!error && data) {
-        setCustomers((prev) => [data as CustomerItem, ...prev])
+        setCustomers((prev) => [{ ...(payload as CustomerItem), ...(data as any) }, ...prev])
       } else {
-        setCustomers((prev) => [{ id: `cust-${Date.now()}`, ...payload }, ...prev])
+        setCustomers((prev) => [
+          { id: `cust-${Date.now()}`, ...(payload as CustomerItem) },
+          ...prev,
+        ])
       }
     } else {
-      setCustomers((prev) => [{ id: `cust-${Date.now()}`, ...payload }, ...prev])
+      setCustomers((prev) => [
+        { id: `cust-${Date.now()}`, ...(payload as CustomerItem) },
+        ...prev,
+      ])
     }
 
     setCustName('')
-    setCustContact('')
+    setCustPhone('')
+    setCustWhatsapp('')
+    setCustInstagram('')
+    setCustEmail('')
     setCustNotes('')
     setShowNewCustomerForm(false)
     showToast('Cliente guardado!')
@@ -1080,18 +1188,34 @@ export const ManagementPage: React.FC = () => {
   const startEditingCustomer = (cust: CustomerItem) => {
     setEditingCustomerId(cust.id)
     setEditCustName(cust.name)
-    setEditCustContact(cust.contact)
+    setEditCustPhone(cust.phone || '')
+    setEditCustWhatsapp(cust.whatsapp || '')
+    setEditCustInstagram(cust.instagram || '')
+    setEditCustEmail(cust.email || '')
     setEditCustChannel(cust.channel || 'WhatsApp')
     setEditCustNotes(cust.notes || '')
   }
 
   const handleSaveEditedCustomer = async (e: React.FormEvent, cust: CustomerItem) => {
     e.preventDefault()
-    if (!editCustName.trim() || !editCustContact.trim()) return
+    const summary =
+      buildCustomerSummaryContact({
+        phone: editCustPhone,
+        whatsapp: editCustWhatsapp,
+        instagram: editCustInstagram,
+        email: editCustEmail,
+        contact: cust.contact,
+      }) || cust.contact
 
-    const updatedFields = {
+    if (!editCustName.trim() || !summary) return
+
+    const updatedFields: Record<string, any> = {
       name: editCustName.trim(),
-      contact: editCustContact.trim(),
+      contact: summary,
+      phone: editCustPhone.trim() || null,
+      whatsapp: editCustWhatsapp.trim() || null,
+      instagram: editCustInstagram.trim() || null,
+      email: editCustEmail.trim() || null,
       channel: editCustChannel,
       notes: editCustNotes.trim() || null,
     }
@@ -1226,6 +1350,23 @@ export const ManagementPage: React.FC = () => {
     showToast('Compra registada!')
   }
 
+  const handleAddFair = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!newFairTitle.trim() || !newFairDate) return
+    setFairs((prev) => [
+      ...prev,
+      {
+        id: `fair-${Date.now()}`,
+        title: newFairTitle.trim(),
+        date: newFairDate,
+        location: newFairLocation.trim() || undefined,
+      },
+    ])
+    setNewFairTitle('')
+    setNewFairLocation('')
+    showToast('Feira/evento adicionado ao calendário!')
+  }
+
   if (!unlocked) {
     return (
       <div className="min-h-screen bg-[#f8f9fb] flex items-center justify-center p-4">
@@ -1297,7 +1438,10 @@ export const ManagementPage: React.FC = () => {
     return (
       c.name.toLowerCase().includes(q) ||
       c.contact.toLowerCase().includes(q) ||
-      (c.channel || '').toLowerCase().includes(q) ||
+      (c.phone || '').toLowerCase().includes(q) ||
+      (c.whatsapp || '').toLowerCase().includes(q) ||
+      (c.instagram || '').toLowerCase().includes(q) ||
+      (c.email || '').toLowerCase().includes(q) ||
       (c.notes || '').toLowerCase().includes(q)
     )
   })
@@ -1328,6 +1472,11 @@ export const ManagementPage: React.FC = () => {
       const matchesCat = prodFilterCat === 'Todas' || p.category === prodFilterCat
       const sub = getProductSubcat(p)
       const matchesSub = prodFilterSubcat === 'Todas' || sub === prodFilterSubcat
+      const activeFlag = isProductActive(p)
+      const matchesStatus =
+        prodFilterStatus === 'Todos' ||
+        (prodFilterStatus === 'Ativos' && activeFlag) ||
+        (prodFilterStatus === 'Ocultos' && !activeFlag)
       const q = prodFilterText.trim().toLowerCase()
       const matchesText =
         !q ||
@@ -1335,9 +1484,49 @@ export const ManagementPage: React.FC = () => {
         (p.description || '').toLowerCase().includes(q) ||
         (p.materials_colors || '').toLowerCase().includes(q) ||
         sub.toLowerCase().includes(q)
-      return matchesCat && matchesSub && matchesText
+      return matchesCat && matchesSub && matchesStatus && matchesText
     })
-  }, [products, prodFilterCat, prodFilterSubcat, prodFilterText])
+  }, [products, prodFilterCat, prodFilterSubcat, prodFilterStatus, prodFilterText])
+
+  // Dados do Calendário
+  const monthLabel = new Date(calYear, calMonth, 1).toLocaleDateString('pt-PT', {
+    month: 'long',
+    year: 'numeric',
+  })
+
+  const calendarCells = useMemo(() => {
+    const firstDay = new Date(calYear, calMonth, 1)
+    const startOffset = (firstDay.getDay() + 6) % 7 // Seg = 0
+    const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate()
+    const holidays = getHolidaysForYear(calYear)
+
+    const cells: Array<{
+      day: number | null
+      dateKey: string | null
+      holiday?: string
+      deliveries: Order[]
+      fairs: FairEventItem[]
+    }> = []
+
+    for (let i = 0; i < startOffset; i++) {
+      cells.push({ day: null, dateKey: null, deliveries: [], fairs: [] })
+    }
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const key = toIsoDateKey(calYear, calMonth, d)
+      const dayDeliveries = orders.filter((o) => (o as any).due_date === key)
+      const dayFairs = fairs.filter((f) => f.date === key)
+      cells.push({
+        day: d,
+        dateKey: key,
+        holiday: holidays[key],
+        deliveries: dayDeliveries,
+        fairs: dayFairs,
+      })
+    }
+
+    return cells
+  }, [calYear, calMonth, orders, fairs])
 
   const navBtnClass = (id: ActiveTab) =>
     `flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition text-left w-full ${
@@ -1441,6 +1630,14 @@ export const ManagementPage: React.FC = () => {
             >
               <Kanban className="w-4 h-4 shrink-0" />
               <span>Produção (Kanban)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('calendar')}
+              className={navBtnClass('calendar')}
+            >
+              <CalendarIcon className="w-4 h-4 shrink-0" />
+              <span>Calendário</span>
             </button>
             <button
               type="button"
@@ -1644,6 +1841,9 @@ export const ManagementPage: React.FC = () => {
                 className="bg-white border border-slate-200 rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4"
               >
                 <div className="sm:col-span-3">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Cliente Existente (opcional)
+                  </label>
                   <select
                     value={selectedExistingCustomerId}
                     onChange={(e) => handleSelectExistingCustomerForOrder(e.target.value)}
@@ -1654,83 +1854,149 @@ export const ManagementPage: React.FC = () => {
                     </option>
                     {customers.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.name} ({c.contact})
+                        {c.name} ({buildCustomerSummaryContact(c)})
                       </option>
                     ))}
                   </select>
                 </div>
 
-                <input
-                  type="text"
-                  required
-                  value={ordCustomer}
-                  onChange={(e) => setOrdCustomer(e.target.value)}
-                  placeholder="Nome do cliente *"
-                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-                <input
-                  type="text"
-                  required
-                  value={ordContact}
-                  onChange={(e) => setOrdContact(e.target.value)}
-                  placeholder="WhatsApp / @Instagram / Email *"
-                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-                <select
-                  value={ordOrigin}
-                  onChange={(e) => setOrdOrigin(e.target.value as OrderOrigin)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                >
-                  <option value="WhatsApp">Origem: WhatsApp</option>
-                  <option value="Instagram">Origem: Instagram</option>
-                  <option value="Site">Origem: Site</option>
-                  <option value="Outro">Origem: Outro</option>
-                </select>
-                <input
-                  type="text"
-                  value={ordProduct}
-                  onChange={(e) => setOrdProduct(e.target.value)}
-                  placeholder="Peça / Produto"
-                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-                <select
-                  value={ordPriority}
-                  onChange={(e) => setOrdPriority(e.target.value as OrderPriority)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                >
-                  <option value="Normal">Prioridade: Normal</option>
-                  <option value="Urgente">Prioridade: Urgente</option>
-                  <option value="Baixa">Prioridade: Baixa</option>
-                </select>
-                <input
-                  type="date"
-                  value={ordDueDate}
-                  onChange={(e) => setOrdDueDate(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-                <input
-                  type="number"
-                  step="0.01"
-                  value={ordTotal}
-                  onChange={(e) => setOrdTotal(e.target.value)}
-                  placeholder="Valor venda (€)"
-                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-                <input
-                  type="number"
-                  step="0.01"
-                  value={ordCost}
-                  onChange={(e) => setOrdCost(e.target.value)}
-                  placeholder="Custo material (€)"
-                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-                <input
-                  type="text"
-                  value={ordDesc}
-                  onChange={(e) => setOrdDesc(e.target.value)}
-                  placeholder="Notas (cor, filamento, medidas...)"
-                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Nome do Cliente *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={ordCustomer}
+                    onChange={(e) => setOrdCustomer(e.target.value)}
+                    placeholder="Ex: João Silva"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Contacto *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={ordContact}
+                    onChange={(e) => setOrdContact(e.target.value)}
+                    placeholder="WhatsApp / @Instagram / Email"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Origem
+                  </label>
+                  <select
+                    value={ordOrigin}
+                    onChange={(e) => setOrdOrigin(e.target.value as OrderOrigin)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                  >
+                    <option value="WhatsApp">WhatsApp</option>
+                    <option value="Instagram">Instagram</option>
+                    <option value="Site">Site</option>
+                    <option value="Outro">Outro</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Peça / Produto
+                  </label>
+                  <input
+                    type="text"
+                    value={ordProduct}
+                    onChange={(e) => setOrdProduct(e.target.value)}
+                    placeholder="Ex: Suporte comando"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Quantidade (un.)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={ordQty}
+                    onChange={(e) => setOrdQty(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Data de Entrega
+                  </label>
+                  <input
+                    type="date"
+                    value={ordDueDate}
+                    onChange={(e) => setOrdDueDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Prioridade
+                  </label>
+                  <select
+                    value={ordPriority}
+                    onChange={(e) => setOrdPriority(e.target.value as OrderPriority)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                  >
+                    <option value="Normal">Normal</option>
+                    <option value="Urgente">Urgente</option>
+                    <option value="Baixa">Baixa</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Valor de Venda (€)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={ordTotal}
+                    onChange={(e) => setOrdTotal(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Custo Material (€)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={ordCost}
+                    onChange={(e) => setOrdCost(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <div className="sm:col-span-3">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Notas (cor, filamento, medidas...)
+                  </label>
+                  <input
+                    type="text"
+                    value={ordDesc}
+                    onChange={(e) => setOrdDesc(e.target.value)}
+                    placeholder="Ex: PLA Matte preto, 12 cm..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
                 <div className="sm:col-span-3 flex justify-end">
                   <button
                     type="submit"
@@ -1765,91 +2031,136 @@ export const ManagementPage: React.FC = () => {
                       onSubmit={(e) => handleSaveEditedOrder(e, ord)}
                       className="grid grid-cols-1 sm:grid-cols-3 gap-3"
                     >
-                      <input
-                        type="text"
-                        required
-                        value={editOrdCustomer}
-                        onChange={(e) => setEditOrdCustomer(e.target.value)}
-                        placeholder="Cliente *"
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <input
-                        type="text"
-                        required
-                        value={editOrdContact}
-                        onChange={(e) => setEditOrdContact(e.target.value)}
-                        placeholder="Contacto *"
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <input
-                        type="text"
-                        value={editOrdProduct}
-                        onChange={(e) => setEditOrdProduct(e.target.value)}
-                        placeholder="Peça / Produto"
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <select
-                        value={editOrdStage}
-                        onChange={(e) => setEditOrdStage(e.target.value as KanbanStage)}
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                      >
-                        {BRAND_CONFIG.kanbanStages.map((st) => (
-                          <option key={st} value={st}>
-                            Etapa: {st}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        value={editOrdPayment}
-                        onChange={(e) =>
-                          setEditOrdPayment(e.target.value as PaymentStatus)
-                        }
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                      >
-                        <option value="Não Pago">Pagamento: Não Pago</option>
-                        <option value="Sinal Pago">Pagamento: Sinal Pago</option>
-                        <option value="Pago">Pagamento: Pago</option>
-                      </select>
-                      <select
-                        value={editOrdPriority}
-                        onChange={(e) =>
-                          setEditOrdPriority(e.target.value as OrderPriority)
-                        }
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                      >
-                        <option value="Baixa">Prioridade: Baixa</option>
-                        <option value="Normal">Prioridade: Normal</option>
-                        <option value="Urgente">Prioridade: Urgente</option>
-                      </select>
-                      <input
-                        type="date"
-                        value={editOrdDueDate}
-                        onChange={(e) => setEditOrdDueDate(e.target.value)}
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={editOrdTotal}
-                        onChange={(e) => setEditOrdTotal(e.target.value)}
-                        placeholder="Valor venda (€)"
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={editOrdCost}
-                        onChange={(e) => setEditOrdCost(e.target.value)}
-                        placeholder="Custo (€)"
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <input
-                        type="text"
-                        value={editOrdDesc}
-                        onChange={(e) => setEditOrdDesc(e.target.value)}
-                        placeholder="Alterações / notas da encomenda..."
-                        className="sm:col-span-3 px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                          Cliente *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={editOrdCustomer}
+                          onChange={(e) => setEditOrdCustomer(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                          Contacto *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={editOrdContact}
+                          onChange={(e) => setEditOrdContact(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                          Peça / Produto
+                        </label>
+                        <input
+                          type="text"
+                          value={editOrdProduct}
+                          onChange={(e) => setEditOrdProduct(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                          Etapa
+                        </label>
+                        <select
+                          value={editOrdStage}
+                          onChange={(e) => setEditOrdStage(e.target.value as KanbanStage)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                        >
+                          {BRAND_CONFIG.kanbanStages.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                          Pagamento
+                        </label>
+                        <select
+                          value={editOrdPayment}
+                          onChange={(e) =>
+                            setEditOrdPayment(e.target.value as PaymentStatus)
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                        >
+                          <option value="Não Pago">Não Pago</option>
+                          <option value="Sinal Pago">Sinal Pago</option>
+                          <option value="Pago">Pago</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                          Prioridade
+                        </label>
+                        <select
+                          value={editOrdPriority}
+                          onChange={(e) =>
+                            setEditOrdPriority(e.target.value as OrderPriority)
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                        >
+                          <option value="Baixa">Baixa</option>
+                          <option value="Normal">Normal</option>
+                          <option value="Urgente">Urgente</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                          Data de Entrega
+                        </label>
+                        <input
+                          type="date"
+                          value={editOrdDueDate}
+                          onChange={(e) => setEditOrdDueDate(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                          Valor de Venda (€)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editOrdTotal}
+                          onChange={(e) => setEditOrdTotal(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                          Custo Material (€)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editOrdCost}
+                          onChange={(e) => setEditOrdCost(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                          Notas da Encomenda
+                        </label>
+                        <input
+                          type="text"
+                          value={editOrdDesc}
+                          onChange={(e) => setEditOrdDesc(e.target.value)}
+                          placeholder="Alterações / notas da encomenda..."
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
                       <div className="sm:col-span-3 flex justify-end gap-2">
                         <button
                           type="button"
@@ -1952,14 +2263,14 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* CLIENTES */}
+        {/* CLIENTES (LISTA + MÚLTIPLOS CONTACTOS) */}
         {tab === 'customers' && (
           <div className="space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h1 className="font-display text-2xl font-bold text-slate-900">Clientes</h1>
                 <p className="text-sm text-slate-500">
-                  Base de dados de clientes e contactos para encomendas e orçamentos.
+                  {filteredCustomers.length} clientes registados
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1967,8 +2278,8 @@ export const ManagementPage: React.FC = () => {
                   type="text"
                   value={custSearch}
                   onChange={(e) => setCustSearch(e.target.value)}
-                  placeholder="Filtrar clientes..."
-                  className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs"
+                  placeholder="Pesquisar por nome, WhatsApp, @Instagram, email..."
+                  className="w-64 sm:w-72 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs"
                 />
                 <button
                   type="button"
@@ -1984,77 +2295,176 @@ export const ManagementPage: React.FC = () => {
             {showNewCustomerForm && (
               <form
                 onSubmit={handleAddCustomer}
-                className="bg-white border border-slate-200 rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4"
+                className="bg-white border border-slate-200 rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
               >
-                <input
-                  type="text"
-                  required
-                  value={custName}
-                  onChange={(e) => setCustName(e.target.value)}
-                  placeholder="Nome do cliente *"
-                  className="px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-                <input
-                  type="text"
-                  required
-                  value={custContact}
-                  onChange={(e) => setCustContact(e.target.value)}
-                  placeholder="Telefone / WhatsApp / @Instagram *"
-                  className="px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-                <select
-                  value={custChannel}
-                  onChange={(e) => setCustChannel(e.target.value)}
-                  className="px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                >
-                  <option value="WhatsApp">WhatsApp</option>
-                  <option value="Instagram">Instagram</option>
-                  <option value="Email">Email</option>
-                  <option value="Presencial">Presencial</option>
-                </select>
-                <input
-                  type="text"
-                  value={custNotes}
-                  onChange={(e) => setCustNotes(e.target.value)}
-                  placeholder="Notas do cliente (opcional)..."
-                  className="sm:col-span-2 px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-sm font-semibold"
-                >
-                  Guardar Cliente
-                </button>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Nome do Cliente *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={custName}
+                    onChange={(e) => setCustName(e.target.value)}
+                    placeholder="Nome completo"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    WhatsApp
+                  </label>
+                  <input
+                    type="text"
+                    value={custWhatsapp}
+                    onChange={(e) => setCustWhatsapp(e.target.value)}
+                    placeholder="Ex: 912 345 678"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Instagram
+                  </label>
+                  <input
+                    type="text"
+                    value={custInstagram}
+                    onChange={(e) => setCustInstagram(e.target.value)}
+                    placeholder="Ex: @cliente"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Email
+                  </label>
+                  <input
+                    type="email"
+                    value={custEmail}
+                    onChange={(e) => setCustEmail(e.target.value)}
+                    placeholder="cliente@email.pt"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Telefone Alternativo
+                  </label>
+                  <input
+                    type="text"
+                    value={custPhone}
+                    onChange={(e) => setCustPhone(e.target.value)}
+                    placeholder="Opcional"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Canal Principal
+                  </label>
+                  <select
+                    value={custChannel}
+                    onChange={(e) => setCustChannel(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                  >
+                    <option value="WhatsApp">WhatsApp</option>
+                    <option value="Instagram">Instagram</option>
+                    <option value="Email">Email</option>
+                    <option value="Presencial">Presencial</option>
+                  </select>
+                </div>
+
+                <div className="lg:col-span-2">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Notas
+                  </label>
+                  <input
+                    type="text"
+                    value={custNotes}
+                    onChange={(e) => setCustNotes(e.target.value)}
+                    placeholder="Preferências de cor, entregas, observações..."
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <div className="sm:col-span-2 lg:col-span-4 flex justify-end">
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-sm font-semibold"
+                  >
+                    Guardar Cliente
+                  </button>
+                </div>
               </form>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filteredCustomers.map((c) => {
-                if (editingCustomerId === c.id) {
-                  return (
+            {editingCustomerId && (
+              <div className="bg-white border-2 border-slate-900 rounded-2xl p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-base font-bold text-slate-900">
+                    Editar Cliente
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setEditingCustomerId(null)}
+                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                {customers
+                  .filter((c) => c.id === editingCustomerId)
+                  .map((c) => (
                     <form
                       key={c.id}
                       onSubmit={(e) => handleSaveEditedCustomer(e, c)}
-                      className="bg-white border-2 border-slate-900 rounded-2xl p-4 space-y-2.5"
+                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
                     >
                       <input
                         type="text"
                         required
                         value={editCustName}
                         onChange={(e) => setEditCustName(e.target.value)}
-                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-sm"
+                        placeholder="Nome *"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                       />
                       <input
                         type="text"
-                        required
-                        value={editCustContact}
-                        onChange={(e) => setEditCustContact(e.target.value)}
-                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-sm"
+                        value={editCustWhatsapp}
+                        onChange={(e) => setEditCustWhatsapp(e.target.value)}
+                        placeholder="WhatsApp"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                      <input
+                        type="text"
+                        value={editCustInstagram}
+                        onChange={(e) => setEditCustInstagram(e.target.value)}
+                        placeholder="@Instagram"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                      <input
+                        type="text"
+                        value={editCustEmail}
+                        onChange={(e) => setEditCustEmail(e.target.value)}
+                        placeholder="Email"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                      <input
+                        type="text"
+                        value={editCustPhone}
+                        onChange={(e) => setEditCustPhone(e.target.value)}
+                        placeholder="Telefone"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                       />
                       <select
                         value={editCustChannel}
                         onChange={(e) => setEditCustChannel(e.target.value)}
-                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
                       >
                         <option value="WhatsApp">WhatsApp</option>
                         <option value="Instagram">Instagram</option>
@@ -2066,80 +2476,104 @@ export const ManagementPage: React.FC = () => {
                         value={editCustNotes}
                         onChange={(e) => setEditCustNotes(e.target.value)}
                         placeholder="Notas..."
-                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                        className="lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 text-sm"
                       />
-                      <div className="flex justify-end gap-2">
+                      <div className="sm:col-span-2 lg:col-span-4 flex justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => setEditingCustomerId(null)}
-                          className="px-3 py-1 rounded-lg border border-slate-200 text-xs"
+                          className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
                         >
                           Cancelar
                         </button>
                         <button
                           type="submit"
-                          className="px-3 py-1 rounded-lg bg-slate-900 text-white text-xs font-semibold"
+                          className="px-5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
                         >
-                          Guardar
+                          Guardar Alterações
                         </button>
                       </div>
                     </form>
-                  )
-                }
+                  ))}
+              </div>
+            )}
 
-                return (
-                  <div
-                    key={c.id}
-                    className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col justify-between gap-3"
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <h2 className="font-bold text-slate-900">{c.name}</h2>
-                        {c.channel && (
-                          <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800">
-                            {c.channel}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs font-medium text-slate-600">{c.contact}</p>
-                      {c.notes && <p className="text-xs text-slate-500">{c.notes}</p>}
-                    </div>
+            <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
+              <table className="w-full text-left border-collapse min-w-[780px]">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    <th className="py-3.5 px-4">Cliente</th>
+                    <th className="py-3.5 px-4">WhatsApp / Telefone</th>
+                    <th className="py-3.5 px-4">Instagram</th>
+                    <th className="py-3.5 px-4">Email</th>
+                    <th className="py-3.5 px-4">Notas</th>
+                    <th className="py-3.5 px-4 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {filteredCustomers.map((c) => {
+                    const phoneOrWa =
+                      c.whatsapp || c.phone || (!c.contact.includes('@') ? c.contact : '—')
+                    const igVal =
+                      c.instagram || (c.contact.startsWith('@') ? c.contact : '—')
+                    const mailVal =
+                      c.email ||
+                      (c.contact.includes('@') && !c.contact.startsWith('@')
+                        ? c.contact
+                        : '—')
 
-                    <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedExistingCustomerId(c.id)
-                          setOrdCustomer(c.name)
-                          setOrdContact(c.contact)
-                          setTab('orders')
-                          setShowNewOrder(true)
-                        }}
-                        className="text-xs font-semibold text-amber-700 hover:text-amber-800"
-                      >
-                        + Nova encomenda
-                      </button>
-
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => startEditingCustomer(c)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteCustomer(c)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )
-              })}
+                    return (
+                      <tr key={c.id} className="hover:bg-slate-50/70">
+                        <td className="py-3.5 px-4">
+                          <div className="font-semibold text-slate-900">{c.name}</div>
+                          {c.channel && (
+                            <span className="inline-block mt-0.5 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800">
+                              {c.channel}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-xs text-slate-700 font-medium">
+                          {phoneOrWa || '—'}
+                        </td>
+                        <td className="py-3.5 px-4 text-xs text-slate-700">{igVal || '—'}</td>
+                        <td className="py-3.5 px-4 text-xs text-slate-700">{mailVal || '—'}</td>
+                        <td className="py-3.5 px-4 text-xs text-slate-500 max-w-xs truncate">
+                          {c.notes || '—'}
+                        </td>
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedExistingCustomerId(c.id)
+                              setOrdCustomer(c.name)
+                              setOrdContact(buildCustomerSummaryContact(c))
+                              setTab('orders')
+                              setShowNewOrder(true)
+                            }}
+                            className="px-2.5 py-1 rounded-lg text-xs font-semibold text-amber-700 hover:bg-amber-50"
+                          >
+                            + Encomenda
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => startEditingCustomer(c)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCustomer(c)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
             </div>
           </div>
         )}
@@ -2214,6 +2648,207 @@ export const ManagementPage: React.FC = () => {
                   </div>
                 )
               })}
+            </div>
+          </div>
+        )}
+
+        {/* CALENDÁRIO */}
+        {tab === 'calendar' && (
+          <div className="space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h1 className="font-display text-2xl font-bold text-slate-900">
+                  Calendário
+                </h1>
+                <p className="text-sm text-slate-500">
+                  Entregas de encomendas, feiras/mercados e feriados.
+                </p>
+              </div>
+            </div>
+
+            <form
+              onSubmit={handleAddFair}
+              className="bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+            >
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Feira / Evento
+                </label>
+                <input
+                  type="text"
+                  value={newFairTitle}
+                  onChange={(e) => setNewFairTitle(e.target.value)}
+                  placeholder="Ex: Mercado de Natal"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Data
+                </label>
+                <input
+                  type="date"
+                  value={newFairDate}
+                  onChange={(e) => setNewFairDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Local (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={newFairLocation}
+                  onChange={(e) => setNewFairLocation(e.target.value)}
+                  placeholder="Ex: Peso da Régua"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold h-[38px]"
+              >
+                + Adicionar ao Calendário
+              </button>
+            </form>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (calMonth === 0) {
+                        setCalMonth(11)
+                        setCalYear((y) => y - 1)
+                      } else {
+                        setCalMonth((m) => m - 1)
+                      }
+                    }}
+                    className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <span className="font-display font-bold text-slate-900 capitalize min-w-[140px] text-center">
+                    {monthLabel}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (calMonth === 11) {
+                        setCalMonth(0)
+                        setCalYear((y) => y + 1)
+                      } else {
+                        setCalMonth((m) => m + 1)
+                      }
+                    }}
+                    className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const now = new Date()
+                      setCalYear(now.getFullYear())
+                      setCalMonth(now.getMonth())
+                    }}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold hover:bg-slate-50"
+                  >
+                    Hoje
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-50 text-sky-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showDeliveriesOnCal}
+                      onChange={(e) => setShowDeliveriesOnCal(e.target.checked)}
+                    />
+                    <span>Entregas</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 text-amber-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showFairsOnCal}
+                      onChange={(e) => setShowFairsOnCal(e.target.checked)}
+                    />
+                    <span>Feiras</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 text-rose-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showHolidaysOnCal}
+                      onChange={(e) => setShowHolidaysOnCal(e.target.checked)}
+                    />
+                    <span>Feriados</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                {['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].map((wd) => (
+                  <div key={wd} className="py-1">
+                    {wd}
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-7 gap-1.5">
+                {calendarCells.map((cell, idx) => {
+                  if (!cell.day) {
+                    return (
+                      <div
+                        key={`empty-${idx}`}
+                        className="min-h-[96px] rounded-xl bg-slate-50/50 border border-slate-100"
+                      />
+                    )
+                  }
+
+                  return (
+                    <div
+                      key={cell.dateKey}
+                      className={`min-h-[96px] rounded-xl border p-1.5 flex flex-col gap-1 ${
+                        cell.holiday && showHolidaysOnCal
+                          ? 'bg-rose-50/40 border-rose-200/80'
+                          : 'bg-white border-slate-200/80'
+                      }`}
+                    >
+                      <span className="text-xs font-bold text-slate-700 px-1">
+                        {cell.day}
+                      </span>
+
+                      {showHolidaysOnCal && cell.holiday && (
+                        <div className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 truncate">
+                          {cell.holiday}
+                        </div>
+                      )}
+
+                      {showFairsOnCal &&
+                        cell.fairs.map((f) => (
+                          <div
+                            key={f.id}
+                            className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 truncate"
+                          >
+                            {f.title}
+                          </div>
+                        ))}
+
+                      {showDeliveriesOnCal &&
+                        cell.deliveries.map((o) => (
+                          <div
+                            key={o.id}
+                            className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 truncate"
+                          >
+                            {(o as any).order_code || 'R3DP'} · {o.customer_name}
+                          </div>
+                        ))}
+                    </div>
+                  )
+                })}
+              </div>
             </div>
           </div>
         )}
@@ -2380,51 +3015,109 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* PRODUTOS */}
+        {/* PRODUTOS (LISTA + FILTROS) */}
         {tab === 'products' && (
           <div className="space-y-6">
-            <div>
-              <h1 className="font-display text-2xl font-bold text-slate-900">
-                Catálogo Ligado ao Site
-              </h1>
-              <p className="text-sm text-slate-500">
-                Gere e filtra os modelos por categoria, subcategoria ou pesquisa rápida.
-              </p>
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+              <div>
+                <h1 className="font-display text-2xl font-bold text-slate-900">
+                  Produtos
+                </h1>
+                <p className="text-sm text-slate-500">
+                  {filteredProducts.length} de {products.length} produtos no catálogo
+                </p>
+              </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <input
-                type="text"
-                value={prodFilterText}
-                onChange={(e) => setProdFilterText(e.target.value)}
-                placeholder="Filtrar modelo, material, cor..."
-                className="px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-              />
-              <select
-                value={prodFilterCat}
-                onChange={(e) => {
-                  setProdFilterCat(e.target.value)
-                  setProdFilterSubcat('Todas')
-                }}
-                className="px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-              >
-                {prodFilterCategories.map((c) => (
-                  <option key={c} value={c}>
-                    {c === 'Todas' ? 'Todas as categorias' : c}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={prodFilterSubcat}
-                onChange={(e) => setProdFilterSubcat(e.target.value)}
-                className="px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-              >
-                {prodFilterSubcategories.map((s) => (
-                  <option key={s} value={s}>
-                    {s === 'Todas' ? 'Todas as subcategorias' : s}
-                  </option>
-                ))}
-              </select>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Categoria
+                  </label>
+                  <select
+                    value={prodFilterCat}
+                    onChange={(e) => {
+                      setProdFilterCat(e.target.value)
+                      setProdFilterSubcat('Todas')
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                  >
+                    {prodFilterCategories.map((c) => (
+                      <option key={c} value={c}>
+                        {c === 'Todas' ? 'Todas as categorias' : c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Subcategoria
+                  </label>
+                  <select
+                    value={prodFilterSubcat}
+                    onChange={(e) => setProdFilterSubcat(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                  >
+                    {prodFilterSubcategories.map((s) => (
+                      <option key={s} value={s}>
+                        {s === 'Todas' ? 'Todas as subcategorias' : s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="lg:col-span-2">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Pesquisar Produto
+                  </label>
+                  <input
+                    type="text"
+                    value={prodFilterText}
+                    onChange={(e) => setProdFilterText(e.target.value)}
+                    placeholder="Nome, material, cor, subcategoria..."
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex items-center gap-1.5">
+                  {(['Todos', 'Ativos', 'Ocultos'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setProdFilterStatus(st)}
+                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
+                        prodFilterStatus === st
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+
+                {(prodFilterCat !== 'Todas' ||
+                  prodFilterSubcat !== 'Todas' ||
+                  prodFilterStatus !== 'Todos' ||
+                  prodFilterText.trim()) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProdFilterCat('Todas')
+                      setProdFilterSubcat('Todas')
+                      setProdFilterStatus('Todos')
+                      setProdFilterText('')
+                    }}
+                    className="text-xs font-semibold text-amber-700 hover:text-amber-800"
+                  >
+                    Limpar filtros
+                  </button>
+                )}
+              </div>
             </div>
 
             <form
@@ -2614,41 +3307,39 @@ export const ManagementPage: React.FC = () => {
               </div>
             </form>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filteredProducts.map((prod) => {
-                const isEditing = editingProdId === prod.id
-                const subcatLabel = getProductSubcat(prod)
-                const activeFlag = isProductActive(prod)
+            {editingProdId && (
+              <div className="bg-white border-2 border-slate-900 rounded-2xl p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-base font-bold text-slate-900">
+                    Editar Produto
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={cancelEditingProduct}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
 
-                if (isEditing) {
-                  return (
+                {products
+                  .filter((p) => p.id === editingProdId)
+                  .map((prod) => (
                     <form
                       key={prod.id}
                       onSubmit={(e) => handleSaveEditedProduct(e, prod)}
-                      className="bg-white border-2 border-slate-900 rounded-2xl p-4 space-y-3"
+                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                          Editar Produto
-                        </span>
-                        <button
-                          type="button"
-                          onClick={cancelEditingProduct}
-                          className="p-1 rounded-lg text-slate-400 hover:text-slate-700"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-
                       <input
                         type="text"
                         required
                         value={editProdName}
                         onChange={(e) => setEditProdName(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        placeholder="Nome *"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                       />
 
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
                         <select
                           value={editingCreatingNewCat ? NEW_OPTION_VALUE : editProdCat}
                           onChange={(e) => {
@@ -2660,7 +3351,7 @@ export const ManagementPage: React.FC = () => {
                               setEditProdCat(e.target.value)
                             }
                           }}
-                          className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
                         >
                           {categoryOptions.map((cat) => (
                             <option key={cat} value={cat}>
@@ -2669,7 +3360,18 @@ export const ManagementPage: React.FC = () => {
                           ))}
                           <option value={NEW_OPTION_VALUE}>+ Nova categoria...</option>
                         </select>
+                        {editingCreatingNewCat && (
+                          <input
+                            type="text"
+                            value={editNewCatInput}
+                            onChange={(e) => setEditNewCatInput(e.target.value)}
+                            placeholder="Nova categoria..."
+                            className="w-full px-3 py-1.5 rounded-lg border border-amber-300 text-xs"
+                          />
+                        )}
+                      </div>
 
+                      <div className="space-y-1">
                         <select
                           value={
                             editingCreatingNewSubcat ? NEW_OPTION_VALUE : editProdSubcat
@@ -2683,7 +3385,7 @@ export const ManagementPage: React.FC = () => {
                               setEditProdSubcat(e.target.value)
                             }
                           }}
-                          className="px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
                         >
                           <option value="">Sem subcategoria</option>
                           {editSubcatOptions.map((sub) => (
@@ -2695,47 +3397,41 @@ export const ManagementPage: React.FC = () => {
                             + Nova subcategoria...
                           </option>
                         </select>
+                        {editingCreatingNewSubcat && (
+                          <input
+                            type="text"
+                            value={editNewSubcatInput}
+                            onChange={(e) => setEditNewSubcatInput(e.target.value)}
+                            placeholder="Nova subcategoria..."
+                            className="w-full px-3 py-1.5 rounded-lg border border-amber-300 text-xs"
+                          />
+                        )}
                       </div>
 
-                      {editingCreatingNewCat && (
-                        <input
-                          type="text"
-                          value={editNewCatInput}
-                          onChange={(e) => setEditNewCatInput(e.target.value)}
-                          placeholder="Nova categoria..."
-                          className="w-full px-3 py-1.5 rounded-lg border border-amber-300 text-xs"
-                        />
-                      )}
+                      <input
+                        type="text"
+                        value={editProdMaterial}
+                        onChange={(e) => setEditProdMaterial(e.target.value)}
+                        placeholder="Material"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                      <input
+                        type="text"
+                        value={editProdColors}
+                        onChange={(e) => setEditProdColors(e.target.value)}
+                        placeholder="Cores"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                      <input
+                        type="text"
+                        value={editProdDesc}
+                        onChange={(e) => setEditProdDesc(e.target.value)}
+                        placeholder="Descrição..."
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
 
-                      {editingCreatingNewSubcat && (
-                        <input
-                          type="text"
-                          value={editNewSubcatInput}
-                          onChange={(e) => setEditNewSubcatInput(e.target.value)}
-                          placeholder="Nova subcategoria..."
-                          className="w-full px-3 py-1.5 rounded-lg border border-amber-300 text-xs"
-                        />
-                      )}
-
-                      <div className="grid grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          value={editProdMaterial}
-                          onChange={(e) => setEditProdMaterial(e.target.value)}
-                          placeholder="Material"
-                          className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                        />
-                        <input
-                          type="text"
-                          value={editProdColors}
-                          onChange={(e) => setEditProdColors(e.target.value)}
-                          placeholder="Cores"
-                          className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                        />
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold cursor-pointer">
+                      <div className="sm:col-span-2 flex items-center gap-2">
+                        <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold cursor-pointer shrink-0">
                           <Upload className="w-3.5 h-3.5" />
                           <span>{uploadingEditImg ? 'A enviar...' : 'Foto do PC'}</span>
                           <input
@@ -2750,125 +3446,137 @@ export const ManagementPage: React.FC = () => {
                           type="text"
                           value={editProdImg}
                           onChange={(e) => setEditProdImg(e.target.value)}
-                          placeholder="URL..."
-                          className="flex-1 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                          placeholder="URL da foto..."
+                          className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
                         />
                       </div>
 
-                      <input
-                        type="text"
-                        value={editProdDesc}
-                        onChange={(e) => setEditProdDesc(e.target.value)}
-                        placeholder="Descrição..."
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                      />
-
-                      <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={editProdActive}
-                          onChange={(e) => setEditProdActive(e.target.checked)}
-                        />
-                        <span>Visível no site</span>
-                      </label>
-
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={cancelEditingProduct}
-                          className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold"
-                        >
-                          Cancelar
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={savingEditProd || uploadingEditImg}
-                          className="px-4 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold"
-                        >
-                          Guardar
-                        </button>
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editProdActive}
+                            onChange={(e) => setEditProdActive(e.target.checked)}
+                          />
+                          <span>Visível no site</span>
+                        </label>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={cancelEditingProduct}
+                            className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={savingEditProd || uploadingEditImg}
+                            className="px-4 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+                          >
+                            Guardar
+                          </button>
+                        </div>
                       </div>
                     </form>
-                  )
-                }
+                  ))}
+              </div>
+            )}
 
-                return (
-                  <div
-                    key={prod.id}
-                    className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col justify-between gap-3"
-                  >
-                    <div className="flex items-start gap-3">
-                      {prod.image_url ? (
-                        <img
-                          src={prod.image_url}
-                          alt={prod.name}
-                          className="w-16 h-16 rounded-xl object-cover bg-slate-100 shrink-0"
-                        />
-                      ) : (
-                        <div className="w-16 h-16 rounded-xl bg-slate-100 flex items-center justify-center text-xs text-slate-400 shrink-0">
-                          Sem foto
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <span className="text-[11px] font-semibold text-amber-700">
-                          {prod.category}
-                          {subcatLabel ? ` · ${subcatLabel}` : ''}
-                        </span>
-                        <h3 className="font-bold text-slate-900 text-sm truncate">
-                          {prod.name}
-                        </h3>
-                        {prod.materials_colors && (
-                          <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                            {prod.materials_colors}
-                          </p>
-                        )}
-                      </div>
-                    </div>
+            {/* LISTA DE PRODUTOS EM TABELA */}
+            <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
+              <table className="w-full text-left border-collapse min-w-[780px]">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    <th className="py-3.5 px-4">Foto</th>
+                    <th className="py-3.5 px-4">Produto</th>
+                    <th className="py-3.5 px-4">Categoria / Subcategoria</th>
+                    <th className="py-3.5 px-4">Material &amp; Cores</th>
+                    <th className="py-3.5 px-4">Estado</th>
+                    <th className="py-3.5 px-4 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {filteredProducts.map((prod) => {
+                    const subcatLabel = getProductSubcat(prod)
+                    const activeFlag = isProductActive(prod)
 
-                    <div className="flex items-center justify-between pt-2 border-t border-slate-100 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => toggleProductActive(prod)}
-                        className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg ${
-                          activeFlag
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-slate-100 text-slate-500'
-                        }`}
-                      >
-                        {activeFlag ? (
-                          <>
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>Visível</span>
-                          </>
-                        ) : (
-                          <>
-                            <EyeOff className="w-3.5 h-3.5" />
-                            <span>Oculto</span>
-                          </>
-                        )}
-                      </button>
-
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => startEditingProduct(prod)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          <span>Editar</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteProduct(prod)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )
-              })}
+                    return (
+                      <tr key={prod.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-4">
+                          {prod.image_url ? (
+                            <img
+                              src={prod.image_url}
+                              alt={prod.name}
+                              className="w-11 h-11 rounded-lg object-cover bg-slate-100"
+                            />
+                          ) : (
+                            <div className="w-11 h-11 rounded-lg bg-slate-100 flex items-center justify-center text-[10px] text-slate-400">
+                              Sem foto
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <div className="font-semibold text-slate-900">{prod.name}</div>
+                          {prod.description && (
+                            <div className="text-xs text-slate-500 line-clamp-1 max-w-xs">
+                              {prod.description}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 text-xs">
+                          <div className="font-semibold text-slate-800">{prod.category}</div>
+                          {subcatLabel && (
+                            <div className="text-slate-500">{subcatLabel}</div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 text-xs text-slate-600 max-w-xs truncate">
+                          {prod.materials_colors || '—'}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <button
+                            type="button"
+                            onClick={() => toggleProductActive(prod)}
+                            className={`inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-lg ${
+                              activeFlag
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            {activeFlag ? (
+                              <>
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>Ativo</span>
+                              </>
+                            ) : (
+                              <>
+                                <EyeOff className="w-3.5 h-3.5" />
+                                <span>Oculto</span>
+                              </>
+                            )}
+                          </button>
+                        </td>
+                        <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-1">
+                          <button
+                            type="button"
+                            onClick={() => startEditingProduct(prod)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>Editar</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteProduct(prod)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
             </div>
           </div>
         )}
