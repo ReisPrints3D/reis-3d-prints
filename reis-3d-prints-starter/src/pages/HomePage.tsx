@@ -13,7 +13,18 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase'
 import { Product } from '../lib/types'
 import { BRAND_CONFIG, DEMO_PRODUCTS, buildWhatsAppLink } from '../lib/contacts'
 
-const NEWS_ITEMS = [
+interface NewsRecord {
+  id: string
+  tag?: string | null
+  date?: string | null
+  title: string
+  summary: string
+  image_url?: string | null
+  active?: boolean
+  created_at?: string
+}
+
+const DEFAULT_NEWS: NewsRecord[] = [
   {
     id: 'news-1',
     tag: 'Bastidores & Oficina',
@@ -40,24 +51,59 @@ const NEWS_ITEMS = [
   },
 ]
 
+const formatNewsDate = (item: NewsRecord): string => {
+  if (item.date) return item.date
+  if (item.created_at) {
+    const parsed = new Date(item.created_at)
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toLocaleDateString('pt-PT', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      })
+    }
+  }
+  return 'Novidades R3DP'
+}
+
 export const HomePage: React.FC = () => {
   const [products, setProducts] = useState<Product[]>(DEMO_PRODUCTS)
+  const [newsItems, setNewsItems] = useState<NewsRecord[]>(DEFAULT_NEWS)
 
   useEffect(() => {
     let active = true
-    async function loadProducts() {
+    async function loadHomeData() {
       if (!isSupabaseConfigured || !supabase) return
-      const { data, error } = await supabase
-        .from('products')
-        .select('*')
-        .eq('active', true)
-        .order('created_at', { ascending: false })
-        .limit(8)
-      if (!error && data && data.length > 0 && active) {
-        setProducts(data as Product[])
+
+      const [{ data: pData, error: pError }, { data: nData, error: nError }] =
+        await Promise.all([
+          supabase
+            .from('products')
+            .select('*')
+            .eq('active', true)
+            .order('created_at', { ascending: false })
+            .limit(8),
+          supabase
+            .from('news')
+            .select('*')
+            .eq('active', true)
+            .order('created_at', { ascending: false })
+            .limit(6),
+        ])
+
+      if (!pError && pData && pData.length > 0 && active) {
+        setProducts(dataOrProducts(pData as Product[]))
+      }
+      if (!nError && nData && nData.length > 0 && active) {
+        setNewsItems(nData as NewsRecord[])
       }
     }
-    loadProducts()
+
+    function dataOrProducts(list: Product[]) {
+      return list
+    }
+
+    loadHomeData()
     return () => {
       active = false
     }
@@ -213,22 +259,35 @@ export const HomePage: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {NEWS_ITEMS.map((item) => (
+            {newsItems.map((item) => (
               <article
                 key={item.id}
-                className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col justify-between gap-4"
+                className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col justify-between"
               >
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
-                    <span className="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70">
-                      {item.tag}
-                    </span>
-                    <span className="text-slate-400">{item.date}</span>
+                <div>
+                  {item.image_url && (
+                    <div className="aspect-[16/9] bg-slate-100 overflow-hidden">
+                      <img
+                        src={item.image_url}
+                        alt={item.title}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  )}
+                  <div className="p-6 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                      <span className="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70">
+                        {item.tag || 'Novidade'}
+                      </span>
+                      <span className="text-slate-400">{formatNewsDate(item)}</span>
+                    </div>
+                    <h3 className="font-display text-lg font-bold text-slate-900 leading-snug">
+                      {item.title}
+                    </h3>
+                    <p className="text-sm text-slate-600 leading-relaxed">
+                      {item.summary}
+                    </p>
                   </div>
-                  <h3 className="font-display text-lg font-bold text-slate-900 leading-snug">
-                    {item.title}
-                  </h3>
-                  <p className="text-sm text-slate-600 leading-relaxed">{item.summary}</p>
                 </div>
               </article>
             ))}
