@@ -127,6 +127,9 @@ const INITIAL_COLORS = [
   'Dourado',
 ]
 
+const LS_MATERIALS_KEY = 'r3dp_materials_list_v1'
+const LS_COLORS_KEY = 'r3dp_colors_list_v1'
+
 const DEMO_CUSTOMERS: CustomerItem[] = [
   {
     id: 'cust-1',
@@ -277,6 +280,20 @@ const getHolidaysForYear = (year: number): Record<string, string> => ({
   [`${year}-12-25`]: 'Dia de Natal',
 })
 
+const loadSavedStringArray = (key: string, fallback: string[]): string[] => {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return fallback
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed.map((x) => String(x))
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return fallback
+}
+
 export const ManagementPage: React.FC = () => {
   const [unlocked, setUnlocked] = useState<boolean>(() => {
     return sessionStorage.getItem('r3dp_gestao_ok') === '1'
@@ -296,9 +313,13 @@ export const ManagementPage: React.FC = () => {
   const [customSubcategories, setCustomSubcategories] = useState<string[]>([])
   const [toast, setToast] = useState<string | null>(null)
 
-  // Materiais & Cores
-  const [materialsList, setMaterialsList] = useState<string[]>(INITIAL_MATERIALS)
-  const [colorsList, setColorsList] = useState<string[]>(INITIAL_COLORS)
+  // Materiais & Cores (persistidos no Supabase + localStorage)
+  const [materialsList, setMaterialsList] = useState<string[]>(() =>
+    loadSavedStringArray(LS_MATERIALS_KEY, INITIAL_MATERIALS)
+  )
+  const [colorsList, setColorsList] = useState<string[]>(() =>
+    loadSavedStringArray(LS_COLORS_KEY, INITIAL_COLORS)
+  )
   const [newMaterialInput, setNewMaterialInput] = useState('')
   const [newColorInput, setNewColorInput] = useState('')
 
@@ -346,7 +367,7 @@ export const ManagementPage: React.FC = () => {
   const [editCustChannel, setEditCustChannel] = useState('WhatsApp')
   const [editCustNotes, setEditCustNotes] = useState('')
 
-  // Novo Fornecedor (com mais dados + vários artigos)
+  // Novo Fornecedor
   const [supName, setSupName] = useState('')
   const [supContact, setSupContact] = useState('')
   const [supEmailOrSite, setSupEmailOrSite] = useState('')
@@ -446,7 +467,7 @@ export const ManagementPage: React.FC = () => {
   const [editOrdTotal, setEditOrdTotal] = useState('0')
   const [editOrdCost, setEditOrdCost] = useState('0')
 
-  // Calculadora 3D (baseada na tua folha com valores predefinidos: 16 €/kg, 1000 W, 0,158 €/kWh)
+  // Calculadora 3D (predefinidos: 16 €/kg, 1000 W, 0,158 €/kWh + simulação preço pretendido)
   const [calcPricePerKg, setCalcPricePerKg] = useState('16')
   const [calcGrams, setCalcGrams] = useState('165')
   const [calcHours, setCalcHours] = useState('9')
@@ -455,11 +476,28 @@ export const ManagementPage: React.FC = () => {
   const [calcKwhCost, setCalcKwhCost] = useState('0.158')
   const [calcPiecesCount, setCalcPiecesCount] = useState('5')
   const [calcProfitPercent, setCalcProfitPercent] = useState('250')
+  const [calcCustomPrice, setCalcCustomPrice] = useState('12')
 
   const showToast = (msg: string) => {
     setToast(msg)
     setTimeout(() => setToast(null), 3200)
   }
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_MATERIALS_KEY, JSON.stringify(materialsList))
+    } catch {
+      // ignore
+    }
+  }, [materialsList])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_COLORS_KEY, JSON.stringify(colorsList))
+    } catch {
+      // ignore
+    }
+  }, [colorsList])
 
   const categoryOptions = useMemo(() => {
     const set = new Set<string>()
@@ -514,6 +552,7 @@ export const ManagementPage: React.FC = () => {
       { data: cData },
       { data: sData },
       { data: purData },
+      { data: optData, error: optError },
     ] = await Promise.all([
       supabase.from('products').select('*').order('created_at', { ascending: false }),
       supabase.from('orders').select('*').order('created_at', { ascending: false }),
@@ -521,6 +560,10 @@ export const ManagementPage: React.FC = () => {
       supabase.from('customers').select('*').order('created_at', { ascending: false }),
       supabase.from('suppliers').select('*').order('created_at', { ascending: false }),
       supabase.from('purchases').select('*').order('created_at', { ascending: false }),
+      supabase
+        .from('catalog_options')
+        .select('*')
+        .order('created_at', { ascending: true }),
     ])
 
     if (pData && pData.length > 0) setProducts(pData as CatalogProduct[])
@@ -566,6 +609,16 @@ export const ManagementPage: React.FC = () => {
         }))
       )
     }
+    if (!optError && optData && optData.length > 0) {
+      const dbMats = (optData as any[])
+        .filter((o) => o.kind === 'material')
+        .map((o) => String(o.name))
+      const dbCols = (optData as any[])
+        .filter((o) => o.kind === 'color')
+        .map((o) => String(o.name))
+      if (dbMats.length > 0) setMaterialsList(dbMats)
+      if (dbCols.length > 0) setColorsList(dbCols)
+    }
   }
 
   useEffect(() => {
@@ -581,6 +634,59 @@ export const ManagementPage: React.FC = () => {
     } else {
       setPinError(true)
     }
+  }
+
+  // Materiais & Cores handlers (persistem no Supabase + localStorage)
+  const handleAddMaterialOption = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const clean = newMaterialInput.trim()
+    if (!clean) return
+    setMaterialsList((prev) => (prev.includes(clean) ? prev : [...prev, clean]))
+    setNewMaterialInput('')
+    if (isSupabaseConfigured && supabase) {
+      await supabase
+        .from('catalog_options')
+        .upsert({ kind: 'material', name: clean }, { onConflict: 'kind,name' })
+    }
+    showToast('Material guardado!')
+  }
+
+  const handleRemoveMaterialOption = async (mat: string) => {
+    setMaterialsList((prev) => prev.filter((m) => m !== mat))
+    if (isSupabaseConfigured && supabase) {
+      await supabase
+        .from('catalog_options')
+        .delete()
+        .eq('kind', 'material')
+        .eq('name', mat)
+    }
+    showToast('Material removido')
+  }
+
+  const handleAddColorOption = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const clean = newColorInput.trim()
+    if (!clean) return
+    setColorsList((prev) => (prev.includes(clean) ? prev : [...prev, clean]))
+    setNewColorInput('')
+    if (isSupabaseConfigured && supabase) {
+      await supabase
+        .from('catalog_options')
+        .upsert({ kind: 'color', name: clean }, { onConflict: 'kind,name' })
+    }
+    showToast('Cor guardada!')
+  }
+
+  const handleRemoveColorOption = async (col: string) => {
+    setColorsList((prev) => prev.filter((c) => c !== col))
+    if (isSupabaseConfigured && supabase) {
+      await supabase
+        .from('catalog_options')
+        .delete()
+        .eq('kind', 'color')
+        .eq('name', col)
+    }
+    showToast('Cor removida')
   }
 
   const metrics = useMemo(() => {
@@ -617,6 +723,7 @@ export const ManagementPage: React.FC = () => {
     const kwhCost = Math.max(0, Number(calcKwhCost) || 0)
     const pieces = Math.max(1, Math.floor(Number(calcPiecesCount) || 1))
     const profitPct = Math.max(0, Number(calcProfitPercent) || 0)
+    const customPrice = Math.max(0, Number(calcCustomPrice) || 0)
 
     const printCost = (grams / 1000) * pricePerKg
     const energyCost = totalHours * (watts / 1000) * kwhCost
@@ -624,6 +731,12 @@ export const ManagementPage: React.FC = () => {
     const salePrice = totalCost * (1 + profitPct / 100)
     const unitCost = totalCost / pieces
     const unitSalePrice = salePrice / pieces
+
+    // Lucro real caso o utilizador defina manualmente o preço (retângulo vermelho)
+    const customProfitPercent =
+      totalCost > 0 ? ((customPrice - totalCost) / totalCost) * 100 : 0
+    const customProfitEuro = customPrice - totalCost
+    const customUnitSalePrice = customPrice / pieces
 
     return {
       totalMinutes,
@@ -633,6 +746,10 @@ export const ManagementPage: React.FC = () => {
       salePrice,
       unitCost,
       unitSalePrice,
+      customPrice,
+      customProfitPercent,
+      customProfitEuro,
+      customUnitSalePrice,
     }
   }, [
     calcPricePerKg,
@@ -643,6 +760,7 @@ export const ManagementPage: React.FC = () => {
     calcKwhCost,
     calcPiecesCount,
     calcProfitPercent,
+    calcCustomPrice,
   ])
 
   const uploadImageToBucket = async (
@@ -1348,7 +1466,7 @@ export const ManagementPage: React.FC = () => {
     showToast('Cliente removido')
   }
 
-  // Fornecedores CRUD (lista, edição, vários artigos)
+  // Fornecedores CRUD
   const parseArticles = (raw: string): string[] =>
     Array.from(
       new Set(
@@ -3076,7 +3194,7 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* CALCULADORA 3D (BASEADA NA TUA FOLHA) */}
+        {/* CALCULADORA 3D (COM PREÇO PRETENDIDO & LUCRO REAL) */}
         {tab === 'calculator' && (
           <div className="space-y-6">
             <div>
@@ -3089,112 +3207,151 @@ export const ManagementPage: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Preço quilo (€/kg)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={calcPricePerKg}
-                    onChange={(e) => setCalcPricePerKg(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
+              <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Preço quilo (€/kg)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={calcPricePerKg}
+                      onChange={(e) => setCalcPricePerKg(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Gramas (g)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={calcGrams}
+                      onChange={(e) => setCalcGrams(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Horas
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={calcHours}
+                      onChange={(e) => setCalcHours(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Minutos
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={calcMinutes}
+                      onChange={(e) => setCalcMinutes(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Consumo máquina (W)
+                    </label>
+                    <input
+                      type="number"
+                      step="1"
+                      value={calcWatts}
+                      onChange={(e) => setCalcWatts(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Custo kWh (€)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.001"
+                      value={calcKwhCost}
+                      onChange={(e) => setCalcKwhCost(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Número de peças
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={calcPiecesCount}
+                      onChange={(e) => setCalcPiecesCount(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Lucro desejado (%)
+                    </label>
+                    <input
+                      type="number"
+                      step="5"
+                      value={calcProfitPercent}
+                      onChange={(e) => setCalcProfitPercent(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Gramas (g)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={calcGrams}
-                    onChange={(e) => setCalcGrams(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
+                {/* Bloco do retângulo vermelho: Preço que estou a pensar meter -> Lucro */}
+                <div className="pt-4 border-t border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-800 mb-1">
+                      Preço que estou a pensar meter (€)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={calcCustomPrice}
+                      onChange={(e) => setCalcCustomPrice(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl border-2 border-slate-900 bg-slate-50 text-sm font-bold text-slate-900"
+                    />
+                  </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Horas
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={calcHours}
-                    onChange={(e) => setCalcHours(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Minutos
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={calcMinutes}
-                    onChange={(e) => setCalcMinutes(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Consumo máquina (W)
-                  </label>
-                  <input
-                    type="number"
-                    step="1"
-                    value={calcWatts}
-                    onChange={(e) => setCalcWatts(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Custo kWh (€)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.001"
-                    value={calcKwhCost}
-                    onChange={(e) => setCalcKwhCost(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Número de peças
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    step="1"
-                    value={calcPiecesCount}
-                    onChange={(e) => setCalcPiecesCount(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Lucro desejado (%)
-                  </label>
-                  <input
-                    type="number"
-                    step="5"
-                    value={calcProfitPercent}
-                    onChange={(e) => setCalcProfitPercent(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
+                  <div className="rounded-xl border border-slate-200 bg-[#f8f9fb] px-4 py-2.5 flex items-center justify-between">
+                    <div>
+                      <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        Lucro com este preço
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        {calcResult.customProfitEuro >= 0 ? '+' : ''}
+                        {calcResult.customProfitEuro.toFixed(2)} € ({calcResult.customUnitSalePrice.toFixed(2)} €/peça)
+                      </span>
+                    </div>
+                    <span
+                      className={`text-lg font-display font-bold ${
+                        calcResult.customProfitPercent >= 0
+                          ? 'text-emerald-700'
+                          : 'text-rose-600'
+                      }`}
+                    >
+                      {calcResult.customProfitPercent.toFixed(2)}%
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -3231,7 +3388,7 @@ export const ManagementPage: React.FC = () => {
                 <div className="bg-amber-50/70 border border-amber-200/80 rounded-xl p-4 space-y-1.5">
                   <div className="flex justify-between items-baseline">
                     <span className="text-xs font-bold uppercase tracking-wider text-amber-800">
-                      Preço de venda
+                      Preço de venda ({calcProfitPercent}%)
                     </span>
                     <span className="text-2xl font-display font-bold text-slate-900">
                       {calcResult.salePrice.toFixed(2)} €
@@ -3251,26 +3408,43 @@ export const ManagementPage: React.FC = () => {
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOrdQty(String(Math.max(1, Number(calcPiecesCount) || 1)))
-                    setOrdCost(calcResult.totalCost.toFixed(2))
-                    setOrdTotal(calcResult.salePrice.toFixed(2))
-                    setTab('orders')
-                    setShowNewOrder(true)
-                    showToast('Valores enviados para Nova Encomenda!')
-                  }}
-                  className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold transition"
-                >
-                  Usar valores numa Nova Encomenda
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrdQty(String(Math.max(1, Number(calcPiecesCount) || 1)))
+                      setOrdCost(calcResult.totalCost.toFixed(2))
+                      setOrdTotal(calcResult.salePrice.toFixed(2))
+                      setTab('orders')
+                      setShowNewOrder(true)
+                      showToast('Preço calculado enviado para Nova Encomenda!')
+                    }}
+                    className="py-2.5 px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-900 text-xs font-semibold transition"
+                  >
+                    Usar {calcResult.salePrice.toFixed(2)} €
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrdQty(String(Math.max(1, Number(calcPiecesCount) || 1)))
+                      setOrdCost(calcResult.totalCost.toFixed(2))
+                      setOrdTotal(calcResult.customPrice.toFixed(2))
+                      setTab('orders')
+                      setShowNewOrder(true)
+                      showToast('Preço pretendido enviado para Nova Encomenda!')
+                    }}
+                    className="py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition"
+                  >
+                    Usar {calcResult.customPrice.toFixed(2)} €
+                  </button>
+                </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* MATERIAIS & CORES */}
+        {/* MATERIAIS & CORES (PERSISTENTE) */}
         {tab === 'materials' && (
           <div className="space-y-6">
             <div>
@@ -3289,19 +3463,7 @@ export const ManagementPage: React.FC = () => {
                   Materiais ({materialsList.length})
                 </h2>
 
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    const clean = newMaterialInput.trim()
-                    if (!clean) return
-                    setMaterialsList((prev) =>
-                      prev.includes(clean) ? prev : [...prev, clean]
-                    )
-                    setNewMaterialInput('')
-                    showToast('Material adicionado!')
-                  }}
-                  className="flex gap-2"
-                >
+                <form onSubmit={handleAddMaterialOption} className="flex gap-2">
                   <input
                     type="text"
                     value={newMaterialInput}
@@ -3326,9 +3488,7 @@ export const ManagementPage: React.FC = () => {
                       <span>{mat}</span>
                       <button
                         type="button"
-                        onClick={() =>
-                          setMaterialsList((prev) => prev.filter((m) => m !== mat))
-                        }
+                        onClick={() => handleRemoveMaterialOption(mat)}
                         className="text-slate-400 hover:text-rose-600"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -3344,17 +3504,7 @@ export const ManagementPage: React.FC = () => {
                   Cores ({colorsList.length})
                 </h2>
 
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    const clean = newColorInput.trim()
-                    if (!clean) return
-                    setColorsList((prev) => (prev.includes(clean) ? prev : [...prev, clean]))
-                    setNewColorInput('')
-                    showToast('Cor adicionada!')
-                  }}
-                  className="flex gap-2"
-                >
+                <form onSubmit={handleAddColorOption} className="flex gap-2">
                   <input
                     type="text"
                     value={newColorInput}
@@ -3379,9 +3529,7 @@ export const ManagementPage: React.FC = () => {
                       <span>{col}</span>
                       <button
                         type="button"
-                        onClick={() =>
-                          setColorsList((prev) => prev.filter((c) => c !== col))
-                        }
+                        onClick={() => handleRemoveColorOption(col)}
                         className="text-amber-700 hover:text-rose-600"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -4099,7 +4247,7 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* FORNECEDORES (LISTA, EDIÇÃO, VÁRIOS DADOS E VÁRIOS ARTIGOS) */}
+        {/* FORNECEDORES */}
         {tab === 'suppliers' && (
           <div className="space-y-6">
             <div>
