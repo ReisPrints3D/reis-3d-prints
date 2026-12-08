@@ -563,7 +563,7 @@ export const ManagementPage: React.FC = () => {
     showToast('Encomenda removida')
   }
 
-  // Suppliers handlers (gravação real na BD com feedback claro de erro)
+  // Suppliers handlers
   const handleAddSupplier = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!supName.trim()) return
@@ -649,7 +649,7 @@ export const ManagementPage: React.FC = () => {
     showToast('Fornecedor eliminado!')
   }
 
-  // Purchases handlers (criar, editar e eliminar na BD)
+  // Purchases handlers
   const handleAddPurchase = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!purDesc.trim()) return
@@ -780,7 +780,6 @@ export const ManagementPage: React.FC = () => {
     showToast('Compra eliminada!')
   }
 
-  // Derived metrics & filters
   const activeOrders = useMemo(
     () => orders.filter((o) => o.order_status !== 'Terminada'),
     [orders]
@@ -828,21 +827,21 @@ export const ManagementPage: React.FC = () => {
 
   if (!unlocked) {
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4">
-        <div className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-xl">
+      <div className="min-h-screen bg-slate-50 text-slate-900 flex items-center justify-center p-4">
+        <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex items-center justify-between mb-6">
             <Logo />
             <Link
               to="/"
-              className="text-xs text-slate-400 hover:text-white flex items-center gap-1"
+              className="text-xs text-slate-500 hover:text-slate-900 flex items-center gap-1"
             >
               <ArrowLeft className="w-3.5 h-3.5" /> Site
             </Link>
           </div>
-          <div className="flex items-center gap-2 text-amber-400 text-sm font-medium mb-2">
+          <div className="flex items-center gap-2 text-amber-600 text-sm font-semibold mb-1">
             <Lock className="w-4 h-4" /> Área de Gestão
           </div>
-          <p className="text-xs text-slate-400 mb-4">
+          <p className="text-xs text-slate-500 mb-4">
             Introduz o PIN para aceder ao painel da R3DP.
           </p>
           <form onSubmit={handleUnlock} className="space-y-3">
@@ -851,14 +850,14 @@ export const ManagementPage: React.FC = () => {
               value={pinInput}
               onChange={(e) => setPinInput(e.target.value)}
               placeholder="PIN de acesso"
-              className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-amber-500 focus:outline-none"
             />
             {pinError && (
-              <p className="text-xs text-rose-400">PIN incorreto. Tenta novamente.</p>
+              <p className="text-xs text-rose-600">PIN incorreto. Tenta novamente.</p>
             )}
             <button
               type="submit"
-              className="w-full rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold py-2 text-sm transition"
+              className="w-full rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold py-2 text-sm transition"
             >
               Entrar
             </button>
@@ -869,19 +868,19 @@ export const ManagementPage: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
+    <div className="min-h-screen bg-slate-50 text-slate-900">
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 rounded-xl bg-amber-500 text-slate-950 font-medium px-4 py-2.5 text-sm shadow-lg">
+        <div className="fixed bottom-5 right-5 z-50 rounded-xl bg-slate-900 text-white font-medium px-4 py-2.5 text-sm shadow-lg">
           {toast}
         </div>
       )}
 
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/95 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto max-w-7xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
             <Logo />
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+            <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
               {isSupabaseConfigured ? 'DB: Supabase Ligado' : 'DB: Modo Local'}
             </span>
           </div>
@@ -889,13 +888,13 @@ export const ManagementPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               onClick={() => setShowNewOrder(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold px-3 py-1.5 text-xs transition"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold px-3 py-1.5 text-xs transition"
             >
               <Plus className="w-4 h-4" /> Nova Encomenda
             </button>
             <Link
               to="/"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 px-3 py-1.5 text-xs text-slate-200 transition"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs text-slate-700 transition"
             >
               Ver Site <ExternalLink className="w-3.5 h-3.5" />
             </Link>
@@ -903,7 +902,7 @@ export const ManagementPage: React.FC = () => {
         </div>
 
         {/* Navigation Tabs */}
-        <div className="mx-auto max-w-7xl px-4 pb-2 flex items-center gap-1 overflow-x-auto">
+        <div className="mx-auto max-w-7xl px-4 pb-2.5 flex items-center gap-1.5 overflow-x-auto">
           {[
             { id: 'kanban', label: 'Kanban', icon: Kanban },
             { id: 'orders', label: 'Encomendas', icon: ClipboardList },
@@ -918,10 +917,10 @@ export const ManagementPage: React.FC = () => {
               <button
                 key={item.id}
                 onClick={() => setTab(item.id as ActiveTab)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition ${
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium whitespace-nowrap transition ${
                   active
-                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                    ? 'bg-amber-500 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -941,21 +940,21 @@ export const ManagementPage: React.FC = () => {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Pesquisar encomendas, clientes ou produtos..."
-            className="w-full rounded-xl border border-slate-800 bg-slate-900 pl-9 pr-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+            className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-500 focus:outline-none"
           />
         </div>
 
-        {/* KANBAN TAB (sem coluna de Finalizado + separador no topo para Finalizadas) */}
+        {/* KANBAN TAB */}
         {tab === 'kanban' && (
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1">
+              <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-2xs">
                 <button
                   onClick={() => setKanbanView('active')}
                   className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
                     kanbanView === 'active'
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'text-slate-300 hover:text-white'
+                      ? 'bg-amber-500 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   Em Curso ({activeOrders.length})
@@ -964,8 +963,8 @@ export const ManagementPage: React.FC = () => {
                   onClick={() => setKanbanView('finished')}
                   className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
                     kanbanView === 'finished'
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'text-slate-300 hover:text-white'
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   Finalizadas ({finishedOrders.length})
@@ -991,13 +990,13 @@ export const ManagementPage: React.FC = () => {
                   return (
                     <div
                       key={stage}
-                      className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3 flex flex-col gap-3 min-h-[340px]"
+                      className="rounded-2xl border border-slate-200 bg-white p-3 flex flex-col gap-3 min-h-[340px] shadow-2xs"
                     >
-                      <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-700">
                           {stage}
                         </h3>
-                        <span className="text-xs rounded-full bg-slate-800 px-2 py-0.5 text-slate-300">
+                        <span className="text-xs rounded-full bg-slate-100 px-2 py-0.5 text-slate-700 font-medium">
                           {stageOrders.length}
                         </span>
                       </div>
@@ -1006,21 +1005,21 @@ export const ManagementPage: React.FC = () => {
                         {stageOrders.map((ord) => (
                           <div
                             key={ord.id}
-                            className="rounded-xl border border-slate-800 bg-slate-950 p-3 space-y-2 shadow-sm"
+                            className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-mono text-amber-400">
+                              <span className="text-[11px] font-mono font-semibold text-amber-700">
                                 {ord.order_code || 'R3DP'}
                               </span>
-                              <span className="text-[11px] text-slate-400">
+                              <span className="text-[11px] font-medium text-slate-600">
                                 {Number(ord.total_amount || 0).toFixed(2)} €
                               </span>
                             </div>
 
-                            <div className="text-sm font-semibold text-white leading-snug">
+                            <div className="text-sm font-semibold text-slate-900 leading-snug">
                               {ord.product_name || 'Peça 3D'}
                             </div>
-                            <div className="text-xs text-slate-400">{ord.customer_name}</div>
+                            <div className="text-xs text-slate-600">{ord.customer_name}</div>
 
                             <div className="pt-1 flex items-center gap-1.5">
                               <select
@@ -1028,7 +1027,7 @@ export const ManagementPage: React.FC = () => {
                                 onChange={(e) =>
                                   updateOrderStage(ord.id, e.target.value as KanbanStage)
                                 }
-                                className="flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 focus:border-amber-500 focus:outline-none"
+                                className="flex-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-800 focus:border-amber-500 focus:outline-none"
                               >
                                 {KANBAN_STAGES.map((st) => (
                                   <option key={st} value={st}>
@@ -1040,7 +1039,7 @@ export const ManagementPage: React.FC = () => {
                               <button
                                 onClick={() => toggleOrderFinished(ord)}
                                 title="Marcar como finalizada"
-                                className="rounded-lg border border-emerald-700/50 bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-300 p-1.5 transition"
+                                className="rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 p-1.5 transition"
                               >
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                               </button>
@@ -1053,31 +1052,31 @@ export const ManagementPage: React.FC = () => {
                 })}
               </div>
             ) : (
-              <div className="rounded-2xl border border-slate-800 bg-slate-900/70 overflow-hidden">
+              <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-2xs">
                 {finishedOrders.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-slate-400">
+                  <div className="p-8 text-center text-sm text-slate-500">
                     Ainda não existem encomendas finalizadas.
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-800">
+                  <div className="divide-y divide-slate-100">
                     {finishedOrders.map((ord) => (
                       <div
                         key={ord.id}
-                        className="p-4 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-900"
+                        className="p-4 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50"
                       >
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="text-xs font-mono text-emerald-400">
+                            <span className="text-xs font-mono font-semibold text-emerald-700">
                               {ord.order_code || 'R3DP'}
                             </span>
-                            <span className="text-sm font-semibold text-white">
+                            <span className="text-sm font-semibold text-slate-900">
                               {ord.product_name || 'Peça 3D'}
                             </span>
-                            <span className="text-xs rounded-full bg-emerald-500/15 text-emerald-300 px-2 py-0.5">
+                            <span className="text-xs rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 font-medium">
                               Finalizada
                             </span>
                           </div>
-                          <p className="text-xs text-slate-400 mt-0.5">
+                          <p className="text-xs text-slate-500 mt-0.5">
                             Cliente: {ord.customer_name} · {ord.customer_contact} ·{' '}
                             {Number(ord.total_amount || 0).toFixed(2)} €
                           </p>
@@ -1085,7 +1084,7 @@ export const ManagementPage: React.FC = () => {
 
                         <button
                           onClick={() => toggleOrderFinished(ord)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 px-3 py-1.5 text-xs text-slate-200 transition"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 transition"
                         >
                           <RotateCcw className="w-3.5 h-3.5" /> Reabrir no Kanban
                         </button>
@@ -1100,32 +1099,32 @@ export const ManagementPage: React.FC = () => {
 
         {/* ORDERS TAB */}
         {tab === 'orders' && (
-          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 overflow-hidden">
-            <div className="divide-y divide-slate-800">
+          <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-2xs">
+            <div className="divide-y divide-slate-100">
               {filteredOrders.map((ord) => (
                 <div
                   key={ord.id}
-                  className="p-4 flex flex-wrap items-center justify-between gap-4"
+                  className="p-4 flex flex-wrap items-center justify-between gap-4 hover:bg-slate-50"
                 >
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono text-amber-400">
+                      <span className="text-xs font-mono font-semibold text-amber-700">
                         {ord.order_code || 'R3DP'}
                       </span>
-                      <span className="text-sm font-semibold text-white">
+                      <span className="text-sm font-semibold text-slate-900">
                         {ord.product_name || 'Peça 3D'}
                       </span>
                       <span
-                        className={`text-[11px] px-2 py-0.5 rounded-full ${
+                        className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${
                           ord.order_status === 'Terminada'
-                            ? 'bg-emerald-500/15 text-emerald-300'
-                            : 'bg-amber-500/15 text-amber-300'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
                         }`}
                       >
                         {ord.order_status === 'Terminada' ? 'Finalizada' : 'Ativa'}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-400">
+                    <p className="text-xs text-slate-500">
                       {ord.customer_name} ({ord.customer_contact}) · Total:{' '}
                       {Number(ord.total_amount || 0).toFixed(2)} €
                     </p>
@@ -1137,7 +1136,7 @@ export const ManagementPage: React.FC = () => {
                       onChange={(e) =>
                         updateOrderPayment(ord.id, e.target.value as PaymentStatus)
                       }
-                      className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200"
+                      className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
                     >
                       <option value="Não Pago">Não Pago</option>
                       <option value="Sinal Pago">Sinal Pago</option>
@@ -1146,14 +1145,14 @@ export const ManagementPage: React.FC = () => {
 
                     <button
                       onClick={() => toggleOrderFinished(ord)}
-                      className="rounded-lg border border-slate-700 hover:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200"
+                      className="rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700"
                     >
                       {ord.order_status === 'Terminada' ? 'Reabrir' : 'Finalizar'}
                     </button>
 
                     <button
                       onClick={() => handleDeleteOrder(ord.id)}
-                      className="rounded-lg border border-rose-900/60 bg-rose-950/40 hover:bg-rose-900/50 p-1.5 text-rose-300"
+                      className="rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 p-1.5 text-rose-700"
                       title="Eliminar encomenda"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -1170,21 +1169,21 @@ export const ManagementPage: React.FC = () => {
           <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <form
               onSubmit={handleCreateProduct}
-              className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3 h-fit"
+              className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 h-fit shadow-2xs"
             >
-              <h2 className="text-sm font-semibold text-white">Novo Produto</h2>
+              <h2 className="text-sm font-semibold text-slate-900">Novo Produto</h2>
               <input
                 type="text"
                 value={newProdName}
                 onChange={(e) => setNewProdName(e.target.value)}
                 placeholder="Nome do produto"
                 required
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               />
               <select
                 value={newProdCat}
                 onChange={(e) => setNewProdCat(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               >
                 {BRAND_CONFIG.categories.map((cat) => (
                   <option key={cat} value={cat}>
@@ -1197,7 +1196,7 @@ export const ManagementPage: React.FC = () => {
                 value={newProdMat}
                 onChange={(e) => setNewProdMat(e.target.value)}
                 placeholder="Materiais e cores"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               />
               <div className="flex items-center gap-2">
                 <input
@@ -1205,9 +1204,9 @@ export const ManagementPage: React.FC = () => {
                   value={newProdImg}
                   onChange={(e) => setNewProdImg(e.target.value)}
                   placeholder="URL da imagem"
-                  className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
                 />
-                <label className="cursor-pointer rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs text-slate-200 inline-flex items-center gap-1">
+                <label className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 px-3 py-2 text-xs font-medium text-slate-700 inline-flex items-center gap-1">
                   <Upload className="w-3.5 h-3.5" />
                   {uploadingNewImg ? '...' : 'Foto'}
                   <input
@@ -1230,9 +1229,9 @@ export const ManagementPage: React.FC = () => {
                 onChange={(e) => setNewProdDesc(e.target.value)}
                 placeholder="Descrição"
                 rows={2}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               />
-              <label className="flex items-center gap-2 text-xs text-slate-300">
+              <label className="flex items-center gap-2 text-xs text-slate-700">
                 <input
                   type="checkbox"
                   checked={newProdActive}
@@ -1243,15 +1242,15 @@ export const ManagementPage: React.FC = () => {
               <button
                 type="submit"
                 disabled={savingProd}
-                className="w-full rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold py-2 text-sm"
+                className="w-full rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold py-2 text-sm"
               >
                 {savingProd ? 'A guardar...' : 'Adicionar Produto'}
               </button>
 
-              {/* Materiais & Cores guardados no Supabase */}
-              <div className="pt-4 border-t border-slate-800 space-y-2.5">
-                <p className="text-xs font-semibold text-slate-300">
-                  Materiais & Cores (Supabase)
+              {/* Materiais & Cores */}
+              <div className="pt-4 border-t border-slate-100 space-y-2.5">
+                <p className="text-xs font-semibold text-slate-700">
+                  Materiais & Cores
                 </p>
                 <div className="flex gap-1.5">
                   <input
@@ -1259,12 +1258,12 @@ export const ManagementPage: React.FC = () => {
                     value={newMaterialInput}
                     onChange={(e) => setNewMaterialInput(e.target.value)}
                     placeholder="Novo material (ex: PLA Matte)"
-                    className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                    className="flex-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900"
                   />
                   <button
                     type="button"
                     onClick={handleAddMaterialOption}
-                    className="rounded-lg bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 text-xs text-white"
+                    className="rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1.5 text-xs font-medium text-slate-700"
                   >
                     + Mat
                   </button>
@@ -1273,7 +1272,7 @@ export const ManagementPage: React.FC = () => {
                   {materialsList.map((m) => (
                     <span
                       key={m}
-                      className="text-[11px] rounded-md bg-slate-800 px-2 py-0.5 text-slate-300"
+                      className="text-[11px] rounded-md bg-slate-100 px-2 py-0.5 text-slate-700"
                     >
                       {m}
                     </span>
@@ -1286,12 +1285,12 @@ export const ManagementPage: React.FC = () => {
                     value={newColorInput}
                     onChange={(e) => setNewColorInput(e.target.value)}
                     placeholder="Nova cor (ex: Roxo)"
-                    className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                    className="flex-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900"
                   />
                   <button
                     type="button"
                     onClick={handleAddColorOption}
-                    className="rounded-lg bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 text-xs text-white"
+                    className="rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1.5 text-xs font-medium text-slate-700"
                   >
                     + Cor
                   </button>
@@ -1300,7 +1299,7 @@ export const ManagementPage: React.FC = () => {
                   {colorsList.map((c) => (
                     <span
                       key={c}
-                      className="text-[11px] rounded-md bg-slate-800 px-2 py-0.5 text-slate-300"
+                      className="text-[11px] rounded-md bg-slate-100 px-2 py-0.5 text-slate-700"
                     >
                       {c}
                     </span>
@@ -1313,7 +1312,7 @@ export const ManagementPage: React.FC = () => {
               {filteredProducts.map((prod) => (
                 <div
                   key={prod.id}
-                  className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4"
+                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs"
                 >
                   {editingProdId === prod.id ? (
                     <form
@@ -1325,12 +1324,12 @@ export const ManagementPage: React.FC = () => {
                           type="text"
                           value={editProdName}
                           onChange={(e) => setEditProdName(e.target.value)}
-                          className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
+                          className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900"
                         />
                         <select
                           value={editProdCat}
                           onChange={(e) => setEditProdCat(e.target.value)}
-                          className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
+                          className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900"
                         >
                           {BRAND_CONFIG.categories.map((cat) => (
                             <option key={cat} value={cat}>
@@ -1344,7 +1343,7 @@ export const ManagementPage: React.FC = () => {
                         value={editProdMat}
                         onChange={(e) => setEditProdMat(e.target.value)}
                         placeholder="Materiais e cores"
-                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900"
                       />
                       <div className="flex items-center gap-2">
                         <input
@@ -1352,9 +1351,9 @@ export const ManagementPage: React.FC = () => {
                           value={editProdImg}
                           onChange={(e) => setEditProdImg(e.target.value)}
                           placeholder="URL da imagem"
-                          className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
+                          className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900"
                         />
-                        <label className="cursor-pointer rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200">
+                        <label className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700">
                           {uploadingEditImg ? '...' : 'Trocar foto'}
                           <input
                             type="file"
@@ -1375,10 +1374,10 @@ export const ManagementPage: React.FC = () => {
                         value={editProdDesc}
                         onChange={(e) => setEditProdDesc(e.target.value)}
                         rows={2}
-                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900"
                       />
                       <div className="flex items-center justify-between">
-                        <label className="flex items-center gap-2 text-xs text-slate-300">
+                        <label className="flex items-center gap-2 text-xs text-slate-700">
                           <input
                             type="checkbox"
                             checked={editProdActive}
@@ -1390,14 +1389,14 @@ export const ManagementPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setEditingProdId(null)}
-                            className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300"
+                            className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs text-slate-700"
                           >
                             Cancelar
                           </button>
                           <button
                             type="submit"
                             disabled={savingEditProd}
-                            className="rounded-lg bg-amber-500 text-slate-950 font-semibold px-3 py-1.5 text-xs"
+                            className="rounded-xl bg-amber-500 text-white font-semibold px-3 py-1.5 text-xs"
                           >
                             {savingEditProd ? 'A guardar...' : 'Guardar'}
                           </button>
@@ -1411,18 +1410,20 @@ export const ManagementPage: React.FC = () => {
                           <img
                             src={prod.image_url}
                             alt={prod.name}
-                            className="w-14 h-14 rounded-xl object-cover border border-slate-800"
+                            className="w-14 h-14 rounded-xl object-cover border border-slate-200"
                           />
                         )}
                         <div>
                           <div className="flex items-center gap-2">
-                            <h3 className="text-sm font-semibold text-white">{prod.name}</h3>
-                            <span className="text-[11px] rounded-full bg-slate-800 px-2 py-0.5 text-slate-300">
+                            <h3 className="text-sm font-semibold text-slate-900">
+                              {prod.name}
+                            </h3>
+                            <span className="text-[11px] rounded-full bg-slate-100 px-2 py-0.5 text-slate-700">
                               {prod.category}
                             </span>
                           </div>
                           {prod.materials_colors && (
-                            <p className="text-xs text-slate-400 mt-0.5">
+                            <p className="text-xs text-slate-500 mt-0.5">
                               {prod.materials_colors}
                             </p>
                           )}
@@ -1432,25 +1433,25 @@ export const ManagementPage: React.FC = () => {
                       <div className="flex items-center gap-1.5">
                         <button
                           onClick={() => toggleProductActive(prod)}
-                          className="rounded-lg border border-slate-700 hover:bg-slate-800 p-2 text-slate-300"
+                          className="rounded-xl border border-slate-200 hover:bg-slate-50 p-2 text-slate-700"
                           title={prod.active ? 'Ocultar' : 'Mostrar'}
                         >
                           {prod.active ? (
-                            <Eye className="w-4 h-4 text-emerald-400" />
+                            <Eye className="w-4 h-4 text-emerald-600" />
                           ) : (
-                            <EyeOff className="w-4 h-4 text-slate-500" />
+                            <EyeOff className="w-4 h-4 text-slate-400" />
                           )}
                         </button>
                         <button
                           onClick={() => startEditProduct(prod)}
-                          className="rounded-lg border border-slate-700 hover:bg-slate-800 p-2 text-slate-300"
+                          className="rounded-xl border border-slate-200 hover:bg-slate-50 p-2 text-slate-700"
                           title="Editar"
                         >
                           <Pencil className="w-4 h-4" />
                         </button>
                         <button
                           onClick={() => handleDeleteProduct(prod)}
-                          className="rounded-lg border border-rose-900/60 bg-rose-950/40 hover:bg-rose-900/50 p-2 text-rose-300"
+                          className="rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 p-2 text-rose-700"
                           title="Eliminar"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -1469,56 +1470,56 @@ export const ManagementPage: React.FC = () => {
           <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <form
               onSubmit={handleAddSupplier}
-              className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3 h-fit"
+              className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 h-fit shadow-2xs"
             >
-              <h2 className="text-sm font-semibold text-white">Novo Fornecedor</h2>
+              <h2 className="text-sm font-semibold text-slate-900">Novo Fornecedor</h2>
               <input
                 type="text"
                 value={supName}
                 onChange={(e) => setSupName(e.target.value)}
                 placeholder="Nome do fornecedor *"
                 required
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               />
               <input
                 type="text"
                 value={supContact}
                 onChange={(e) => setSupContact(e.target.value)}
                 placeholder="Telefone / WhatsApp"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               />
               <input
                 type="text"
                 value={supEmailOrSite}
                 onChange={(e) => setSupEmailOrSite(e.target.value)}
                 placeholder="Email ou Website"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               />
               <input
                 type="text"
                 value={supLocation}
                 onChange={(e) => setSupLocation(e.target.value)}
                 placeholder="Localização"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               />
               <input
                 type="text"
                 value={supSpecialty}
                 onChange={(e) => setSupSpecialty(e.target.value)}
                 placeholder="Especialidade (ex: Filamentos PLA/PETG)"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               />
               <textarea
                 value={supNotes}
                 onChange={(e) => setSupNotes(e.target.value)}
                 placeholder="Notas"
                 rows={2}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               />
               <button
                 type="submit"
                 disabled={savingSup}
-                className="w-full rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold py-2 text-sm"
+                className="w-full rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold py-2 text-sm"
               >
                 {savingSup ? 'A gravar...' : 'Guardar Fornecedor'}
               </button>
@@ -1526,32 +1527,32 @@ export const ManagementPage: React.FC = () => {
 
             <div className="lg:col-span-2 space-y-3">
               {suppliers.length === 0 ? (
-                <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center text-sm text-slate-400">
+                <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 shadow-2xs">
                   Sem fornecedores registados na base de dados.
                 </div>
               ) : (
                 suppliers.map((sup) => (
                   <div
                     key={sup.id}
-                    className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 flex items-start justify-between gap-4"
+                    className="rounded-2xl border border-slate-200 bg-white p-4 flex items-start justify-between gap-4 shadow-2xs"
                   >
                     <div className="space-y-1">
-                      <h3 className="text-sm font-semibold text-white">{sup.name}</h3>
-                      <p className="text-xs text-slate-400">
+                      <h3 className="text-sm font-semibold text-slate-900">{sup.name}</h3>
+                      <p className="text-xs text-slate-500">
                         {[sup.contact, sup.email_or_site, sup.location]
                           .filter(Boolean)
                           .join(' · ') || 'Sem contactos'}
                       </p>
                       {sup.specialty && (
-                        <p className="text-xs text-amber-300/90">{sup.specialty}</p>
+                        <p className="text-xs font-medium text-amber-700">{sup.specialty}</p>
                       )}
                       {sup.notes && (
-                        <p className="text-xs text-slate-400">{sup.notes}</p>
+                        <p className="text-xs text-slate-500">{sup.notes}</p>
                       )}
                     </div>
                     <button
                       onClick={() => handleDeleteSupplier(sup.id)}
-                      className="rounded-lg border border-rose-900/60 bg-rose-950/40 hover:bg-rose-900/50 p-2 text-rose-300"
+                      className="rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 p-2 text-rose-700"
                       title="Eliminar fornecedor"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -1563,21 +1564,21 @@ export const ManagementPage: React.FC = () => {
           </section>
         )}
 
-        {/* PURCHASES TAB (criar, editar e eliminar) */}
+        {/* PURCHASES TAB */}
         {tab === 'purchases' && (
           <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <form
               onSubmit={handleAddPurchase}
-              className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3 h-fit"
+              className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 h-fit shadow-2xs"
             >
-              <h2 className="text-sm font-semibold text-white">Registar Compra</h2>
+              <h2 className="text-sm font-semibold text-slate-900">Registar Compra</h2>
               <input
                 type="text"
                 list="suppliers-datalist"
                 value={purSupplier}
                 onChange={(e) => setPurSupplier(e.target.value)}
                 placeholder="Fornecedor"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               />
               <datalist id="suppliers-datalist">
                 {suppliers.map((s) => (
@@ -1591,7 +1592,7 @@ export const ManagementPage: React.FC = () => {
                 onChange={(e) => setPurDesc(e.target.value)}
                 placeholder="Descrição da compra *"
                 required
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               />
 
               <div className="grid grid-cols-2 gap-2">
@@ -1601,13 +1602,13 @@ export const ManagementPage: React.FC = () => {
                   value={purAmount}
                   onChange={(e) => setPurAmount(e.target.value)}
                   placeholder="Valor (€)"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
                 />
                 <input
                   type="date"
                   value={purDate}
                   onChange={(e) => setPurDate(e.target.value)}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
                 />
               </div>
 
@@ -1616,7 +1617,7 @@ export const ManagementPage: React.FC = () => {
                 onChange={(e) =>
                   setPurStatus(e.target.value === 'Concluída' ? 'Concluída' : 'Pendente')
                 }
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               >
                 <option value="Pendente">Pendente</option>
                 <option value="Concluída">Concluída</option>
@@ -1625,7 +1626,7 @@ export const ManagementPage: React.FC = () => {
               <button
                 type="submit"
                 disabled={savingPur}
-                className="w-full rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold py-2 text-sm"
+                className="w-full rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold py-2 text-sm"
               >
                 {savingPur ? 'A gravar...' : 'Guardar Compra'}
               </button>
@@ -1633,14 +1634,14 @@ export const ManagementPage: React.FC = () => {
 
             <div className="lg:col-span-2 space-y-3">
               {purchases.length === 0 ? (
-                <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center text-sm text-slate-400">
+                <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 shadow-2xs">
                   Sem compras registadas na base de dados.
                 </div>
               ) : (
                 purchases.map((item) => (
                   <div
                     key={item.id}
-                    className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4"
+                    className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs"
                   >
                     {editingPurId === item.id ? (
                       <form
@@ -1652,13 +1653,13 @@ export const ManagementPage: React.FC = () => {
                             type="text"
                             value={editPurSupplier}
                             onChange={(e) => setEditPurSupplier(e.target.value)}
-                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
+                            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900"
                           />
                           <input
                             type="text"
                             value={editPurDesc}
                             onChange={(e) => setEditPurDesc(e.target.value)}
-                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
+                            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900"
                           />
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1667,13 +1668,13 @@ export const ManagementPage: React.FC = () => {
                             step="0.01"
                             value={editPurAmount}
                             onChange={(e) => setEditPurAmount(e.target.value)}
-                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
+                            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900"
                           />
                           <input
                             type="date"
                             value={editPurDate}
                             onChange={(e) => setEditPurDate(e.target.value)}
-                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
+                            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900"
                           />
                           <select
                             value={editPurStatus}
@@ -1682,7 +1683,7 @@ export const ManagementPage: React.FC = () => {
                                 e.target.value === 'Concluída' ? 'Concluída' : 'Pendente'
                               )
                             }
-                            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
+                            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900"
                           >
                             <option value="Pendente">Pendente</option>
                             <option value="Concluída">Concluída</option>
@@ -1692,13 +1693,13 @@ export const ManagementPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setEditingPurId(null)}
-                            className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300"
+                            className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs text-slate-700"
                           >
                             Cancelar
                           </button>
                           <button
                             type="submit"
-                            className="rounded-lg bg-amber-500 text-slate-950 font-semibold px-3 py-1.5 text-xs"
+                            className="rounded-xl bg-amber-500 text-white font-semibold px-3 py-1.5 text-xs"
                           >
                             Guardar
                           </button>
@@ -1708,16 +1709,16 @@ export const ManagementPage: React.FC = () => {
                       <div className="flex items-center justify-between gap-4">
                         <div>
                           <div className="flex items-center gap-2">
-                            <h3 className="text-sm font-semibold text-white">
+                            <h3 className="text-sm font-semibold text-slate-900">
                               {item.description}
                             </h3>
-                            <span className="text-[11px] rounded-full bg-slate-800 px-2 py-0.5 text-slate-300">
+                            <span className="text-[11px] rounded-full bg-slate-100 px-2 py-0.5 text-slate-700 font-medium">
                               {item.status}
                             </span>
                           </div>
-                          <p className="text-xs text-slate-400 mt-0.5">
+                          <p className="text-xs text-slate-500 mt-0.5">
                             {item.supplier_name} · {item.purchase_date} ·{' '}
-                            <span className="text-amber-300 font-medium">
+                            <span className="text-amber-700 font-semibold">
                               {Number(item.amount || 0).toFixed(2)} €
                             </span>
                           </p>
@@ -1726,14 +1727,14 @@ export const ManagementPage: React.FC = () => {
                         <div className="flex items-center gap-1.5">
                           <button
                             onClick={() => startEditPurchase(item)}
-                            className="rounded-lg border border-slate-700 hover:bg-slate-800 p-2 text-slate-300"
+                            className="rounded-xl border border-slate-200 hover:bg-slate-50 p-2 text-slate-700"
                             title="Editar compra"
                           >
                             <Pencil className="w-4 h-4" />
                           </button>
                           <button
                             onClick={() => handleDeletePurchase(item.id)}
-                            className="rounded-lg border border-rose-900/60 bg-rose-950/40 hover:bg-rose-900/50 p-2 text-rose-300"
+                            className="rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 p-2 text-rose-700"
                             title="Eliminar compra"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -1751,40 +1752,42 @@ export const ManagementPage: React.FC = () => {
         {/* DASHBOARD TAB */}
         {tab === 'dashboard' && (
           <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-              <div className="flex items-center justify-between text-xs text-slate-400">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <div className="flex items-center justify-between text-xs text-slate-500">
                 <span>Encomendas Ativas</span>
-                <Kanban className="w-4 h-4 text-amber-400" />
+                <Kanban className="w-4 h-4 text-amber-600" />
               </div>
-              <div className="text-2xl font-bold text-white mt-2">{stats.activeCount}</div>
+              <div className="text-2xl font-bold text-slate-900 mt-2">
+                {stats.activeCount}
+              </div>
             </div>
 
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-              <div className="flex items-center justify-between text-xs text-slate-400">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <div className="flex items-center justify-between text-xs text-slate-500">
                 <span>Finalizadas</span>
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
               </div>
-              <div className="text-2xl font-bold text-white mt-2">
+              <div className="text-2xl font-bold text-slate-900 mt-2">
                 {stats.finishedCount}
               </div>
             </div>
 
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-              <div className="flex items-center justify-between text-xs text-slate-400">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <div className="flex items-center justify-between text-xs text-slate-500">
                 <span>Total Compras</span>
-                <Wallet className="w-4 h-4 text-rose-400" />
+                <Wallet className="w-4 h-4 text-rose-600" />
               </div>
-              <div className="text-2xl font-bold text-white mt-2">
+              <div className="text-2xl font-bold text-slate-900 mt-2">
                 {stats.purchasesTotal.toFixed(2)} €
               </div>
             </div>
 
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-              <div className="flex items-center justify-between text-xs text-slate-400">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <div className="flex items-center justify-between text-xs text-slate-500">
                 <span>Balanço Estimado</span>
-                <TrendingUp className="w-4 h-4 text-emerald-400" />
+                <TrendingUp className="w-4 h-4 text-emerald-600" />
               </div>
-              <div className="text-2xl font-bold text-white mt-2">
+              <div className="text-2xl font-bold text-slate-900 mt-2">
                 {stats.netEstimate.toFixed(2)} €
               </div>
             </div>
@@ -1794,13 +1797,13 @@ export const ManagementPage: React.FC = () => {
 
       {/* New Order Modal */}
       {showNewOrder && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-2xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 space-y-4 shadow-xl">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-white">Nova Encomenda</h3>
+              <h3 className="text-sm font-semibold text-slate-900">Nova Encomenda</h3>
               <button
                 onClick={() => setShowNewOrder(false)}
-                className="text-slate-400 hover:text-white"
+                className="text-slate-400 hover:text-slate-700"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1813,7 +1816,7 @@ export const ManagementPage: React.FC = () => {
                 onChange={(e) => setOrdCustomer(e.target.value)}
                 placeholder="Nome do cliente *"
                 required
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               />
               <input
                 type="text"
@@ -1821,13 +1824,13 @@ export const ManagementPage: React.FC = () => {
                 onChange={(e) => setOrdContact(e.target.value)}
                 placeholder="Contacto (WhatsApp / Email) *"
                 required
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               />
               <div className="grid grid-cols-2 gap-2">
                 <select
                   value={ordOrigin}
                   onChange={(e) => setOrdOrigin(e.target.value as OrderOrigin)}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
                 >
                   <option value="WhatsApp">WhatsApp</option>
                   <option value="Instagram">Instagram</option>
@@ -1837,7 +1840,7 @@ export const ManagementPage: React.FC = () => {
                 <select
                   value={ordPriority}
                   onChange={(e) => setOrdPriority(e.target.value as OrderPriority)}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
                 >
                   <option value="Baixa">Baixa</option>
                   <option value="Normal">Normal</option>
@@ -1849,7 +1852,7 @@ export const ManagementPage: React.FC = () => {
                 value={ordProduct}
                 onChange={(e) => setOrdProduct(e.target.value)}
                 placeholder="Produto / Peça"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               />
               <div className="grid grid-cols-3 gap-2">
                 <input
@@ -1858,7 +1861,7 @@ export const ManagementPage: React.FC = () => {
                   value={ordTotal}
                   onChange={(e) => setOrdTotal(e.target.value)}
                   placeholder="Total (€)"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
                 />
                 <input
                   type="number"
@@ -1866,13 +1869,13 @@ export const ManagementPage: React.FC = () => {
                   value={ordCost}
                   onChange={(e) => setOrdCost(e.target.value)}
                   placeholder="Custo (€)"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
                 />
                 <input
                   type="date"
                   value={ordDueDate}
                   onChange={(e) => setOrdDueDate(e.target.value)}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
                 />
               </div>
               <textarea
@@ -1880,11 +1883,11 @@ export const ManagementPage: React.FC = () => {
                 onChange={(e) => setOrdDesc(e.target.value)}
                 placeholder="Detalhes da encomenda"
                 rows={2}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               />
               <button
                 type="submit"
-                className="w-full rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold py-2 text-sm"
+                className="w-full rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold py-2 text-sm"
               >
                 Criar Encomenda
               </button>
