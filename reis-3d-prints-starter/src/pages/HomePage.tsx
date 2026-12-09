@@ -24,6 +24,17 @@ interface NewsRecord {
   created_at?: string
 }
 
+interface IgCardItem {
+  id: string
+  imageUrl: string | null
+  caption: string
+  permalink: string
+  badge?: string
+}
+
+const IG_FEED_URL = (import.meta.env.VITE_IG_FEED_URL || '').trim()
+const IG_ACCESS_TOKEN = (import.meta.env.VITE_IG_ACCESS_TOKEN || '').trim()
+
 const DEFAULT_NEWS: NewsRecord[] = [
   {
     id: 'news-1',
@@ -66,41 +77,106 @@ const formatNewsDate = (item: NewsRecord): string => {
   return 'Novidades R3DP'
 }
 
+const fetchInstagramLatestFour = async (): Promise<IgCardItem[]> => {
+  if (IG_FEED_URL) {
+    const res = await fetch(IG_FEED_URL)
+    if (!res.ok) throw new Error('Falha ao carregar feed JSON do Instagram')
+    const raw = await res.json()
+    const list = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : Array.isArray(raw?.posts) ? raw.posts : []
+
+    return list
+      .slice(0, 4)
+      .map((post: any, idx: number): IgCardItem => {
+        const mediaType = String(post?.media_type || post?.mediaType || '').toUpperCase()
+        const imageUrl =
+          post?.media_url ||
+          post?.thumbnail_url ||
+          post?.imageUrl ||
+          post?.image_url ||
+          post?.mediaUrl ||
+          null
+        const caption = String(post?.caption || post?.prunedCaption || 'Publicação @reis3dprints').trim()
+        const permalink = String(post?.permalink || post?.url || BRAND_CONFIG.instagramUrl)
+        return {
+          id: String(post?.id || `ig-${idx}`),
+          imageUrl,
+          caption,
+          permalink,
+          badge: mediaType === 'VIDEO' || mediaType === 'REEL' ? 'REEL' : 'INSTAGRAM',
+        }
+      })
+      .filter((item: IgCardItem) => Boolean(item.imageUrl))
+  }
+
+  if (IG_ACCESS_TOKEN) {
+    const endpoint = `https://graph.instagram.com/me/media?fields=id,media_type,media_url,thumbnail_url,permalink,caption&limit=4&access_token=${encodeURIComponent(
+      IG_ACCESS_TOKEN
+    )}`
+    const res = await fetch(endpoint)
+    if (!res.ok) throw new Error('Falha ao carregar API oficial do Instagram')
+    const json = await res.json()
+    const list = Array.isArray(json?.data) ? json.data : []
+
+    return list.slice(0, 4).map((post: any, idx: number): IgCardItem => {
+      const mediaType = String(post?.media_type || '').toUpperCase()
+      const imageUrl =
+        mediaType === 'VIDEO'
+          ? post?.thumbnail_url || post?.media_url || null
+          : post?.media_url || post?.thumbnail_url || null
+      return {
+        id: String(post?.id || `ig-api-${idx}`),
+        imageUrl,
+        caption: String(post?.caption || 'Publicação @reis3dprints').trim(),
+        permalink: String(post?.permalink || BRAND_CONFIG.instagramUrl),
+        badge: mediaType === 'VIDEO' ? 'REEL' : 'INSTAGRAM',
+      }
+    })
+  }
+
+  return []
+}
+
 export const HomePage: React.FC = () => {
   const [products, setProducts] = useState<Product[]>(DEMO_PRODUCTS)
   const [newsItems, setNewsItems] = useState<NewsRecord[]>(DEFAULT_NEWS)
+  const [igPosts, setIgPosts] = useState<IgCardItem[]>([])
 
   useEffect(() => {
     let active = true
     async function loadHomeData() {
-      if (!isSupabaseConfigured || !supabase) return
+      if (isSupabaseConfigured && supabase) {
+        const [{ data: pData, error: pError }, { data: nData, error: nError }] =
+          await Promise.all([
+            supabase
+              .from('products')
+              .select('*')
+              .eq('active', true)
+              .order('created_at', { ascending: false })
+              .limit(8),
+            supabase
+              .from('news')
+              .select('*')
+              .eq('active', true)
+              .order('created_at', { ascending: false })
+              .limit(6),
+          ])
 
-      const [{ data: pData, error: pError }, { data: nData, error: nError }] =
-        await Promise.all([
-          supabase
-            .from('products')
-            .select('*')
-            .eq('active', true)
-            .order('created_at', { ascending: false })
-            .limit(8),
-          supabase
-            .from('news')
-            .select('*')
-            .eq('active', true)
-            .order('created_at', { ascending: false })
-            .limit(6),
-        ])
-
-      if (!pError && pData && pData.length > 0 && active) {
-        setProducts(dataOrProducts(pData as Product[]))
+        if (!pError && pData && pData.length > 0 && active) {
+          setProducts(pData as Product[])
+        }
+        if (!nError && nData && nData.length > 0 && active) {
+          setNewsItems(nData as NewsRecord[])
+        }
       }
-      if (!nError && nData && nData.length > 0 && active) {
-        setNewsItems(nData as NewsRecord[])
-      }
-    }
 
-    function dataOrProducts(list: Product[]) {
-      return list
+      try {
+        const posts = await fetchInstagramLatestFour()
+        if (active && posts.length > 0) {
+          setIgPosts(posts)
+        }
+      } catch {
+        // Mantém fallback automático de produtos caso feed/token não esteja configurado ou falhe
+      }
     }
 
     loadHomeData()
@@ -108,6 +184,8 @@ export const HomePage: React.FC = () => {
       active = false
     }
   }, [])
+
+  const useLiveIg = igPosts.length > 0
 
   return (
     <div>
@@ -125,7 +203,7 @@ export const HomePage: React.FC = () => {
             </h1>
 
             <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-2xl">
-              Explora o nosso catálogo ou partilha a ideia que tens em mente com fotos e vídeos. 
+              Explora o nosso catálogo ou partilha a ideia que tens em mente com fotos e vídeos.
               Falamos contigo antes de imprimir para acertar cada detalhe e criar uma peça especial à tua medida.
             </p>
 
@@ -148,7 +226,7 @@ export const HomePage: React.FC = () => {
             </div>
           </div>
 
-          {/* Instagram-style visual card stack */}
+          {/* Instagram-style visual card stack (4 últimas publicações + fallback produtos) */}
           <div className="lg:col-span-5">
             <div className="bg-[#f8f9fb] border border-slate-200 rounded-2xl p-4 shadow-sm">
               <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-200/80">
@@ -174,33 +252,63 @@ export const HomePage: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
-                {products.slice(0, 4).map((item) => (
-                  <Link
-                    key={item.id}
-                    to={`/produtos?categoria=${encodeURIComponent(item.category)}`}
-                    className="group relative aspect-square rounded-xl overflow-hidden bg-slate-200 border border-slate-200/60"
-                  >
-                    {item.image_url ? (
-                      <img
-                        src={item.image_url}
-                        alt={item.name}
-                        className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-slate-400">
-                        <Camera className="w-6 h-6" />
-                      </div>
-                    )}
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/75 via-slate-950/35 to-transparent p-2.5">
-                      <span className="inline-block text-[10px] font-semibold uppercase tracking-wider text-amber-300">
-                        {item.category}
-                      </span>
-                      <p className="text-xs font-semibold text-white line-clamp-1">
-                        {item.name}
-                      </p>
-                    </div>
-                  </Link>
-                ))}
+                {useLiveIg
+                  ? igPosts.slice(0, 4).map((post) => (
+                      <a
+                        key={post.id}
+                        href={post.permalink}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="group relative aspect-square rounded-xl overflow-hidden bg-slate-200 border border-slate-200/60"
+                      >
+                        {post.imageUrl ? (
+                          <img
+                            src={post.imageUrl}
+                            alt={post.caption}
+                            className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-slate-400">
+                            <Camera className="w-6 h-6" />
+                          </div>
+                        )}
+                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/75 via-slate-950/35 to-transparent p-2.5">
+                          <span className="inline-block text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                            {post.badge || 'INSTAGRAM'}
+                          </span>
+                          <p className="text-xs font-semibold text-white line-clamp-1">
+                            {post.caption}
+                          </p>
+                        </div>
+                      </a>
+                    ))
+                  : products.slice(0, 4).map((item) => (
+                      <Link
+                        key={item.id}
+                        to={`/produtos?categoria=${encodeURIComponent(item.category)}`}
+                        className="group relative aspect-square rounded-xl overflow-hidden bg-slate-200 border border-slate-200/60"
+                      >
+                        {item.image_url ? (
+                          <img
+                            src={item.image_url}
+                            alt={item.name}
+                            className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-slate-400">
+                            <Camera className="w-6 h-6" />
+                          </div>
+                        )}
+                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/75 via-slate-950/35 to-transparent p-2.5">
+                          <span className="inline-block text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                            {item.category}
+                          </span>
+                          <p className="text-xs font-semibold text-white line-clamp-1">
+                            {item.name}
+                          </p>
+                        </div>
+                      </Link>
+                    ))}
               </div>
             </div>
           </div>
