@@ -22,6 +22,15 @@ type ProductWithSubcategory = Product & {
   subcategory?: string | null
 }
 
+const HIDDEN_CATEGORIES = new Set([
+  'Personalizados',
+  'Decoração',
+  'Sazonais',
+  'Organização',
+  'Personagens',
+  'Iluminação',
+])
+
 const getSubcategory = (product: Product): string => {
   const value = (product as ProductWithSubcategory).subcategory
   return typeof value === 'string' ? value.trim() : ''
@@ -72,10 +81,10 @@ export const ProductsPage: React.FC = () => {
   const categories = useMemo(() => {
     const set = new Set<string>(['Todos'])
     BRAND_CONFIG.categories
-      .filter((c) => c !== 'Personalizados')
+      .filter((c) => !HIDDEN_CATEGORIES.has(c))
       .forEach((c) => set.add(c))
     products.forEach((p) => {
-      if (p.category && p.category !== 'Personalizados') set.add(p.category)
+      if (p.category && !HIDDEN_CATEGORIES.has(p.category)) set.add(p.category)
     })
     return Array.from(set)
   }, [products])
