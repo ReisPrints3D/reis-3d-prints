@@ -67,6 +67,7 @@ type ProductsSubView = 'list' | 'create'
 type OrdersStatusFilter = 'pending' | 'finished' | 'all'
 type KanbanViewTab = 'active' | 'finished'
 type FinancialMovementFilter = 'all' | 'inflow' | 'outflow'
+type FinancialPeriodMode = 'week' | 'month' | 'quarter' | 'year'
 
 const KANBAN_ACTIVE_STAGES: string[] = BRAND_CONFIG.kanbanStages.filter(
   (s) => s !== 'Finalizado'
@@ -388,6 +389,87 @@ const toIsoDateKey = (year: number, monthIndex0: number, day: number): string =>
   return `${year}-${m}-${d}`
 }
 
+const formatIsoFromDate = (date: Date): string => {
+  return toIsoDateKey(date.getFullYear(), date.getMonth(), date.getDate())
+}
+
+const extractDateKey = (dateStr?: string | null): string => {
+  if (!dateStr) return ''
+  const match = String(dateStr).match(/^(\d{4}-\d{2}-\d{2})/)
+  return match ? match[1] : ''
+}
+
+const getPeriodDateRange = (
+  mode: FinancialPeriodMode,
+  refDateStr: string
+): { start: string; end: string; label: string } => {
+  const parsed = /^(\d{4})-(\d{2})-(\d{2})$/.exec(refDateStr)
+  const base = parsed
+    ? new Date(Number(parsed[1]), Number(parsed[2]) - 1, Number(parsed[3]))
+    : new Date()
+
+  const y = base.getFullYear()
+  const m = base.getMonth()
+
+  if (mode === 'week') {
+    const dayOfWeek = (base.getDay() + 6) % 7 // 0 = Seg, 6 = Dom
+    const startDate = new Date(y, m, base.getDate() - dayOfWeek)
+    const endDate = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + 6)
+    return {
+      start: formatIsoFromDate(startDate),
+      end: formatIsoFromDate(endDate),
+      label: `Semana (${formatIsoFromDate(startDate)} a ${formatIsoFromDate(endDate)})`,
+    }
+  }
+
+  if (mode === 'month') {
+    const start = toIsoDateKey(y, m, 1)
+    const lastDay = new Date(y, m + 1, 0).getDate()
+    const end = toIsoDateKey(y, m, lastDay)
+    const monthName = new Date(y, m, 1).toLocaleDateString('pt-PT', {
+      month: 'long',
+      year: 'numeric',
+    })
+    return {
+      start,
+      end,
+      label: `Mês · ${monthName} (${start} a ${end})`,
+    }
+  }
+
+  if (mode === 'quarter') {
+    const qIndex = Math.floor(m / 3) // 0..3
+    const startMonth = qIndex * 3
+    const endMonth = startMonth + 2
+    const start = toIsoDateKey(y, startMonth, 1)
+    const lastDay = new Date(y, endMonth + 1, 0).getDate()
+    const end = toIsoDateKey(y, endMonth, lastDay)
+    return {
+      start,
+      end,
+      label: `${qIndex + 1}º Trimestre ${y} (${start} a ${end})`,
+    }
+  }
+
+  const start = `${y}-01-01`
+  const end = `${y}-12-31`
+  return {
+    start,
+    end,
+    label: `Ano ${y} (${start} a ${end})`,
+  }
+}
+
+const isDateWithinRange = (
+  dateStr: string | null | undefined,
+  start: string,
+  end: string
+): boolean => {
+  const key = extractDateKey(dateStr)
+  if (!key) return true
+  return key >= start && key <= end
+}
+
 const dateOccursInRange = (
   dateKey: string,
   startDate: string,
@@ -479,6 +561,8 @@ export const ManagementPage: React.FC = () => {
   )
 
   const [finSubTab, setFinSubTab] = useState<FinancialSubTab>('overview')
+  const [finPeriodMode, setFinPeriodMode] = useState<FinancialPeriodMode>('month')
+  const [finReferenceDate, setFinReferenceDate] = useState<string>('2026-12-09')
   const [receivableSearch, setReceivableSearch] = useState('')
   const [ordersStatusFilter, setOrdersStatusFilter] = useState<OrdersStatusFilter>('pending')
   const [kanbanViewTab, setKanbanViewTab] = useState<KanbanViewTab>('active')
@@ -646,6 +730,8 @@ export const ManagementPage: React.FC = () => {
   const [ordCustomer, setOrdCustomer] = useState('')
   const [ordContact, setOrdContact] = useState('')
   const [ordOrigin, setOrdOrigin] = useState<OrderOrigin>('WhatsApp')
+  const [selectedModelId, setSelectedModelId] = useState('')
+  const [ordSizeTier, setOrdSizeTier] = useState<string>('Base')
   const [ordProduct, setOrdProduct] = useState('')
   const [ordQty, setOrdQty] = useState('1')
   const [ordDesc, setOrdDesc] = useState('')
@@ -784,6 +870,43 @@ export const ManagementPage: React.FC = () => {
     () => getSubcategoryOptionsForCategory(editProdCat),
     [products, customSubcategories, editProdCat]
   )
+
+  const selectedCatalogModel = useMemo(
+    () => products.find((p) => p.id === selectedModelId) || null,
+    [products, selectedModelId]
+  )
+
+  const selectedModelTiers = useMemo(() => {
+    if (!selectedCatalogModel) return []
+    return normalizeTiers(
+      selectedCatalogModel.size_estimates || savedSizeMap[selectedCatalogModel.id]
+    )
+  }, [selectedCatalogModel, savedSizeMap])
+
+  const applyModelCostEstimate = (
+    model: CatalogProduct | null,
+    tierLabel: string,
+    qtyRaw: string
+  ) => {
+    if (!model) return
+    const tiers = normalizeTiers(model.size_estimates || savedSizeMap[model.id])
+    const matchedTier =
+      tiers.find((t) => t.label === tierLabel) || tiers[1] || tiers[0]
+    const unitCost = Math.max(0, Number(matchedTier?.estimatedCost) || 0)
+    const qtyNum = Math.max(1, Number(qtyRaw) || 1)
+    setOrdCost((unitCost * qtyNum).toFixed(2))
+  }
+
+  const handleSelectModelForOrder = (modelId: string) => {
+    setSelectedModelId(modelId)
+    if (!modelId) return
+    const model = products.find((p) => p.id === modelId)
+    if (!model) return
+    if (!ordProduct.trim()) {
+      setOrdProduct(model.name)
+    }
+    applyModelCostEstimate(model, ordSizeTier, ordQty)
+  }
 
   const refreshData = async () => {
     if (!isSupabaseConfigured || !supabase) return
@@ -985,36 +1108,64 @@ export const ManagementPage: React.FC = () => {
     showToast('Cor removida')
   }
 
+  const activePeriodRange = useMemo(
+    () => getPeriodDateRange(finPeriodMode, finReferenceDate),
+    [finPeriodMode, finReferenceDate]
+  )
+
+  const periodOrders = useMemo(() => {
+    return orders.filter((o) =>
+      isDateWithinRange(
+        o.created_at || o.due_date,
+        activePeriodRange.start,
+        activePeriodRange.end
+      )
+    )
+  }, [orders, activePeriodRange])
+
+  const periodFairSales = useMemo(() => {
+    return fairSales.filter((f) =>
+      isDateWithinRange(f.date, activePeriodRange.start, activePeriodRange.end)
+    )
+  }, [fairSales, activePeriodRange])
+
+  const periodPurchases = useMemo(() => {
+    return purchases.filter((p) =>
+      isDateWithinRange(p.date, activePeriodRange.start, activePeriodRange.end)
+    )
+  }, [purchases, activePeriodRange])
+
   const metrics = useMemo(() => {
     const pendingOrders = orders.filter((o) => !isOrderFinished(o))
     const inProduction = pendingOrders.filter((o) => o.kanban_stage === 'Em Impressão').length
     const urgentCount = pendingOrders.filter((o) => o.priority === 'Urgente').length
     const quotesCount = pendingOrders.filter((o) => o.kanban_stage === 'Orçamento').length
-    const ordersBilled = orders.reduce((acc, o) => acc + (o.total_amount || 0), 0)
-    const fairBilled = fairSales.reduce((acc, f) => acc + (f.totalSold || 0), 0)
+
+    const ordersBilled = periodOrders.reduce((acc, o) => acc + (o.total_amount || 0), 0)
+    const fairBilled = periodFairSales.reduce((acc, f) => acc + (f.totalSold || 0), 0)
     const totalBilled = ordersBilled + fairBilled
 
-    const ordersPaid = orders.reduce((acc, o) => acc + getOrderPaidAmount(o), 0)
+    const ordersPaid = periodOrders.reduce((acc, o) => acc + getOrderPaidAmount(o), 0)
     const totalReceived = ordersPaid + fairBilled
-    const totalPendingReceivable = orders.reduce(
+    const totalPendingReceivable = periodOrders.reduce(
       (acc, o) => acc + getOrderRemainingAmount(o),
       0
     )
 
-    const mbwayReceived = orders
+    const mbwayReceived = periodOrders
       .filter((o) => o.origin === 'WhatsApp')
       .reduce((acc, o) => acc + getOrderPaidAmount(o), 0)
 
-    const totalPurchases = purchases.reduce((acc, p) => acc + (p.amount || 0), 0)
-    const completedPurchases = purchases
+    const totalPurchases = periodPurchases.reduce((acc, p) => acc + (p.amount || 0), 0)
+    const completedPurchases = periodPurchases
       .filter((p) => p.status === 'Concluída')
       .reduce((acc, p) => acc + (p.amount || 0), 0)
-    const pendingPurchases = purchases
+    const pendingPurchases = periodPurchases
       .filter((p) => p.status === 'Pendente')
       .reduce((acc, p) => acc + (p.amount || 0), 0)
 
-    const ordersCosts = orders.reduce((acc, o) => acc + (o.cost_amount || 0), 0)
-    const fairCosts = fairSales.reduce((acc, f) => acc + (f.fairCost || 0), 0)
+    const ordersCosts = periodOrders.reduce((acc, o) => acc + (o.cost_amount || 0), 0)
+    const fairCosts = periodFairSales.reduce((acc, f) => acc + (f.fairCost || 0), 0)
     const totalEstimatedCosts = ordersCosts + fairCosts
 
     const profitMinusPurchases = totalBilled - totalPurchases
@@ -1048,11 +1199,11 @@ export const ManagementPage: React.FC = () => {
       marginMinusEstimatedPct,
       profit: profitMinusEstimatedCosts,
     }
-  }, [orders, fairSales, purchases])
+  }, [orders, periodOrders, periodFairSales, periodPurchases])
 
   const receivableOrders = useMemo(() => {
     const q = receivableSearch.trim().toLowerCase()
-    return orders
+    return periodOrders
       .filter((o) => getOrderRemainingAmount(o) > 0.009)
       .filter((o) => {
         if (!q) return true
@@ -1062,11 +1213,11 @@ export const ManagementPage: React.FC = () => {
           (o.product_name || '').toLowerCase().includes(q)
         )
       })
-  }, [orders, receivableSearch])
+  }, [periodOrders, receivableSearch])
 
   const payablePurchases = useMemo(() => {
-    return purchases.filter((p) => p.status === 'Pendente')
-  }, [purchases])
+    return periodPurchases.filter((p) => p.status === 'Pendente')
+  }, [periodPurchases])
 
   const financialMovements = useMemo(() => {
     const entries: Array<{
@@ -1080,7 +1231,7 @@ export const ManagementPage: React.FC = () => {
       meta?: string
     }> = []
 
-    orders.forEach((o) => {
+    periodOrders.forEach((o) => {
       const dateStr = (o.created_at || '').slice(0, 10) || o.due_date || '—'
       const paidVal = getOrderPaidAmount(o)
       const remVal = getOrderRemainingAmount(o)
@@ -1101,7 +1252,7 @@ export const ManagementPage: React.FC = () => {
       })
     })
 
-    fairSales.forEach((f) => {
+    periodFairSales.forEach((f) => {
       entries.push({
         id: `fin-fair-${f.id}`,
         type: 'inflow',
@@ -1114,7 +1265,7 @@ export const ManagementPage: React.FC = () => {
       })
     })
 
-    purchases.forEach((p) => {
+    periodPurchases.forEach((p) => {
       entries.push({
         id: `fin-pur-${p.id}`,
         type: 'outflow',
@@ -1128,7 +1279,7 @@ export const ManagementPage: React.FC = () => {
     })
 
     return entries.sort((a, b) => b.date.localeCompare(a.date))
-  }, [orders, fairSales, purchases])
+  }, [periodOrders, periodFairSales, periodPurchases])
 
   const financialMonthOptions = useMemo(() => {
     const set = new Set<string>()
@@ -1797,9 +1948,30 @@ export const ManagementPage: React.FC = () => {
         .join(' + ')
     } else {
       const qtyNum = Math.max(1, Number(ordQty) || 1)
-      const baseProduct = ordProduct.trim() || 'Peça 3D'
-      finalProductLabel = qtyNum > 1 ? `${qtyNum}x ${baseProduct}` : baseProduct
+      const baseProduct = ordProduct.trim() || selectedCatalogModel?.name || 'Peça 3D'
+      const tierSuffix =
+        selectedCatalogModel && ordSizeTier
+          ? ` (${ordSizeTier}${
+              selectedModelTiers.find((t) => t.label === ordSizeTier)?.sizeCm
+                ? ` · ${selectedModelTiers.find((t) => t.label === ordSizeTier)?.sizeCm} cm`
+                : ''
+            })`
+          : ''
+      finalProductLabel =
+        qtyNum > 1
+          ? `${qtyNum}x ${baseProduct}${tierSuffix}`
+          : `${baseProduct}${tierSuffix}`
     }
+
+    const modelSummaryNote = selectedCatalogModel
+      ? `Modelo: ${selectedCatalogModel.name} · Escala: ${ordSizeTier} · Qtd: ${Math.max(
+          1,
+          Number(ordQty) || 1
+        )} · Custo est.: ${(Number(ordCost) || 0).toFixed(2)} €`
+      : ''
+
+    const finalDescription =
+      [ordDesc.trim(), modelSummaryNote].filter(Boolean).join(' · ') || null
 
     const linesTotal = ordLines.reduce((acc, l) => acc + l.qty * l.unitPrice, 0)
     const numericTotal =
@@ -1817,9 +1989,9 @@ export const ManagementPage: React.FC = () => {
       customer_name: ordCustomer.trim(),
       customer_contact: ordContact.trim(),
       origin: ordOrigin,
-      is_custom: false,
+      is_custom: !selectedCatalogModel,
       product_name: finalProductLabel,
-      description: ordDesc.trim() || null,
+      description: finalDescription,
       attachments: [],
       items: ordLines,
       kanban_stage: 'Orçamento' as KanbanStage,
@@ -1884,6 +2056,8 @@ export const ManagementPage: React.FC = () => {
     }
 
     setSelectedExistingCustomerId('')
+    setSelectedModelId('')
+    setOrdSizeTier('Base')
     setOrdCustomer('')
     setOrdContact('')
     setOrdProduct('')
@@ -2976,23 +3150,21 @@ export const ManagementPage: React.FC = () => {
               <LayoutDashboard className="w-4 h-4 shrink-0" />
               <span>Dashboard</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setTab('financial')}
-              className={navBtnClass('financial')}
-            >
-              <Wallet className="w-4 h-4 shrink-0" />
-              <span>Financeiro</span>
-            </button>
+          </div>
+
+          <div className="space-y-1">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2.5 mb-1">
+              Ações Rápidas
+            </div>
             <button
               type="button"
               onClick={() => {
                 setTab('orders')
                 setShowNewOrder(true)
               }}
-              className="flex items-center gap-2 px-3 py-1.5 pl-7 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 w-full text-left"
+              className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-amber-50 hover:text-slate-950 w-full text-left transition"
             >
-              <Plus className="w-3.5 h-3.5 text-amber-600" />
+              <Plus className="w-3.5 h-3.5 text-amber-600 shrink-0" />
               <span>Nova Encomenda</span>
             </button>
             <button
@@ -3001,9 +3173,9 @@ export const ManagementPage: React.FC = () => {
                 setTab('customers')
                 setShowNewCustomerForm(true)
               }}
-              className="flex items-center gap-2 px-3 py-1.5 pl-7 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 w-full text-left"
+              className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-amber-50 hover:text-slate-950 w-full text-left transition"
             >
-              <UserPlus className="w-3.5 h-3.5 text-amber-600" />
+              <UserPlus className="w-3.5 h-3.5 text-amber-600 shrink-0" />
               <span>Novo Cliente</span>
             </button>
             <button
@@ -3012,10 +3184,24 @@ export const ManagementPage: React.FC = () => {
                 setTab('purchases')
                 setShowNewPurchaseForm(true)
               }}
-              className="flex items-center gap-2 px-3 py-1.5 pl-7 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 w-full text-left"
+              className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-amber-50 hover:text-slate-950 w-full text-left transition"
             >
-              <ShoppingCart className="w-3.5 h-3.5 text-amber-600" />
+              <ShoppingCart className="w-3.5 h-3.5 text-amber-600 shrink-0" />
               <span>Nova Compra</span>
+            </button>
+          </div>
+
+          <div className="space-y-1">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2.5 mb-1">
+              Financeiro
+            </div>
+            <button
+              type="button"
+              onClick={() => setTab('financial')}
+              className={navBtnClass('financial')}
+            >
+              <Wallet className="w-4 h-4 shrink-0" />
+              <span>Financeiro</span>
             </button>
           </div>
 
@@ -3465,14 +3651,50 @@ export const ManagementPage: React.FC = () => {
         {/* FINANCEIRO (RESUMO, A RECEBER, A PAGAR, DESPESAS, MOVIMENTOS) */}
         {tab === 'financial' && (
           <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>
                 <h1 className="font-display text-2xl font-bold text-slate-900">
                   Financeiro
                 </h1>
                 <p className="text-sm text-slate-500">
-                  Encomendas online (maioritariamente MBWay) e vendas de feiras — sem loja física.
+                  Encomendas online (maioritariamente MBWay) e vendas de feiras — intervalo ativo:{' '}
+                  <span className="font-semibold text-slate-700">
+                    {activePeriodRange.label}
+                  </span>
                 </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 bg-white border border-slate-200 rounded-2xl p-1.5">
+                {(
+                  [
+                    ['week', 'Semana'],
+                    ['month', 'Mês'],
+                    ['quarter', 'Trimestre'],
+                    ['year', 'Ano completo'],
+                  ] as const
+                ).map(([modeId, modeLabel]) => (
+                  <button
+                    key={modeId}
+                    type="button"
+                    onClick={() => setFinPeriodMode(modeId)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                      finPeriodMode === modeId
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {modeLabel}
+                  </button>
+                ))}
+                <input
+                  type="date"
+                  value={finReferenceDate}
+                  onChange={(e) => {
+                    if (e.target.value) setFinReferenceDate(e.target.value)
+                  }}
+                  title="Data de referência para o período"
+                  className="px-2.5 py-1 rounded-xl border border-slate-200 text-xs font-medium text-slate-700"
+                />
               </div>
             </div>
 
@@ -3595,13 +3817,13 @@ export const ManagementPage: React.FC = () => {
                     </div>
                     <div className="text-xs text-slate-500 space-y-0.5 pt-1 border-t border-slate-100">
                       <div className="flex justify-between">
-                        <span>Faturado:</span>
+                        <span>Custos encomendas / feiras:</span>
                         <span className="font-semibold text-slate-700">
-                          {metrics.totalBilled.toFixed(2)} €
+                          {metrics.ordersCosts.toFixed(2)} € / {metrics.fairCosts.toFixed(2)} €
                         </span>
                       </div>
                       <div className="flex justify-between">
-                        <span>Custos estimados:</span>
+                        <span>Total custos estimados:</span>
                         <span className="font-semibold text-amber-800">
                           −{metrics.totalEstimatedCosts.toFixed(2)} €
                         </span>
@@ -3693,7 +3915,7 @@ export const ManagementPage: React.FC = () => {
                             colSpan={7}
                             className="py-8 px-3 text-center text-xs text-slate-500"
                           >
-                            Não há valores em falta a receber neste momento.
+                            Não há valores em falta a receber neste período.
                           </td>
                         </tr>
                       ) : (
@@ -3796,7 +4018,7 @@ export const ManagementPage: React.FC = () => {
                             colSpan={4}
                             className="py-8 px-3 text-center text-xs text-slate-500"
                           >
-                            Não existem compras pendentes a pagar.
+                            Não existem compras pendentes a pagar neste período.
                           </td>
                         </tr>
                       ) : (
@@ -3839,6 +4061,10 @@ export const ManagementPage: React.FC = () => {
                     <div className="text-2xl font-display font-bold text-slate-900 mt-1">
                       {metrics.totalEstimatedCosts.toFixed(2)} €
                     </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      Encomendas: {metrics.ordersCosts.toFixed(2)} € · Feiras:{' '}
+                      {metrics.fairCosts.toFixed(2)} €
+                    </div>
                   </div>
                   <div className="bg-white border border-slate-200 rounded-2xl p-4">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -3851,7 +4077,7 @@ export const ManagementPage: React.FC = () => {
                 </div>
 
                 <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
-                  <table className="w-full text-left border-collapse min-w-[720px]">
+                  <table className="w-full text-left border-collapse min-w-[740px]">
                     <thead>
                       <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                         <th className="py-3 px-4">Data</th>
@@ -3862,7 +4088,7 @@ export const ManagementPage: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-sm">
-                      {purchases.map((p) => (
+                      {periodPurchases.map((p) => (
                         <tr key={`exp-pur-${p.id}`} className="hover:bg-slate-50/70">
                           <td className="py-3 px-4 font-mono text-xs text-slate-500">
                             {p.date}
@@ -3881,7 +4107,31 @@ export const ManagementPage: React.FC = () => {
                           </td>
                         </tr>
                       ))}
-                      {fairSales
+                      {periodOrders
+                        .filter((o) => Number(o.cost_amount || 0) > 0)
+                        .map((o) => (
+                          <tr key={`exp-ord-${o.id}`} className="hover:bg-slate-50/70">
+                            <td className="py-3 px-4 font-mono text-xs text-slate-500">
+                              {(o.created_at || '').slice(0, 10) || o.due_date || '—'}
+                            </td>
+                            <td className="py-3 px-4">
+                              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-800">
+                                Custo Modelo / Encomenda
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 font-semibold text-slate-900">
+                              {o.customer_name}
+                            </td>
+                            <td className="py-3 px-4 text-slate-700">
+                              {o.product_name || 'Peça 3D'}
+                              {o.description ? ` · ${o.description}` : ''}
+                            </td>
+                            <td className="py-3 px-4 text-right font-bold text-sky-800">
+                              {Number(o.cost_amount || 0).toFixed(2)} €
+                            </td>
+                          </tr>
+                        ))}
+                      {periodFairSales
                         .filter((f) => f.fairCost > 0)
                         .map((f) => (
                           <tr key={`exp-fair-${f.id}`} className="hover:bg-slate-50/70">
@@ -4157,6 +4407,53 @@ export const ManagementPage: React.FC = () => {
 
                   <div>
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Modelo do Catálogo (opcional)
+                    </label>
+                    <select
+                      value={selectedModelId}
+                      onChange={(e) => handleSelectModelForOrder(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-slate-50"
+                    >
+                      <option value="">Sem modelo fixo (manual / personalizado)</option>
+                      {products.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.category})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Tamanho / Escala do Modelo
+                    </label>
+                    <select
+                      value={ordSizeTier}
+                      onChange={(e) => {
+                        const nextTier = e.target.value
+                        setOrdSizeTier(nextTier)
+                        applyModelCostEstimate(selectedCatalogModel, nextTier, ordQty)
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                    >
+                      {selectedCatalogModel
+                        ? selectedModelTiers.map((t) => (
+                            <option key={t.label} value={t.label}>
+                              {t.label}
+                              {t.sizeCm ? ` (${t.sizeCm} cm)` : ''} · Custo est.:{' '}
+                              {Number(t.estimatedCost || 0).toFixed(2)} €
+                            </option>
+                          ))
+                        : ['Menor', 'Base', 'Maior'].map((lbl) => (
+                            <option key={lbl} value={lbl}>
+                              {lbl}
+                            </option>
+                          ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                       Peça / Produto Rápido
                     </label>
                     <input
@@ -4177,7 +4474,11 @@ export const ManagementPage: React.FC = () => {
                       min="1"
                       step="1"
                       value={ordQty}
-                      onChange={(e) => setOrdQty(e.target.value)}
+                      onChange={(e) => {
+                        const nextQty = e.target.value
+                        setOrdQty(nextQty)
+                        applyModelCostEstimate(selectedCatalogModel, ordSizeTier, nextQty)
+                      }}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
                     />
                   </div>
@@ -5969,7 +6270,7 @@ export const ManagementPage: React.FC = () => {
                   />
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-semibold shrink-0"
+                    className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-semibold shrink-0"
                   >
                     + Adicionar
                   </button>
@@ -6003,36 +6304,39 @@ export const ManagementPage: React.FC = () => {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h1 className="font-display text-2xl font-bold text-slate-900">
-                  Produtos
+                  Produtos &amp; Catálogo
                 </h1>
                 <p className="text-sm text-slate-500">
-                  {filteredProducts.length} de {products.length} produtos no catálogo
+                  {products.length} modelos · {products.filter(isProductActive).length}{' '}
+                  visíveis no website
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1 gap-1 self-start">
                 <button
                   type="button"
                   onClick={() => setProductsSubView('list')}
-                  className={`px-4 py-2 rounded-xl text-xs font-semibold transition ${
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
                     productsSubView === 'list'
                       ? 'bg-slate-900 text-white'
-                      : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                      : 'text-slate-600 hover:bg-slate-100'
                   }`}
                 >
-                  Lista de Produtos
+                  Lista de Produtos ({products.length})
                 </button>
                 <button
                   type="button"
-                  onClick={() => setProductsSubView('create')}
-                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold transition ${
+                  onClick={() => {
+                    setProductsSubView('create')
+                    setEditingProdId(null)
+                  }}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
                     productsSubView === 'create'
                       ? 'bg-amber-500 text-slate-950'
-                      : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                      : 'text-slate-600 hover:bg-slate-100'
                   }`}
                 >
-                  <Plus className="w-4 h-4" />
-                  <span>Novo Produto</span>
+                  + Criar Novo Produto
                 </button>
               </div>
             </div>
@@ -6040,106 +6344,132 @@ export const ManagementPage: React.FC = () => {
             {productsSubView === 'create' && (
               <form
                 onSubmit={handleAddProduct}
-                className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4"
+                className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5"
               >
-                <h2 className="font-display text-base font-bold text-slate-900">
-                  Adicionar novo produto
-                </h2>
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <h2 className="font-display text-lg font-bold text-slate-900">
+                    Criar Novo Produto
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setProductsSubView('list')}
+                    className="text-xs font-semibold text-slate-500 hover:text-slate-900"
+                  >
+                    ← Voltar à lista
+                  </button>
+                </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Nome da Peça *
+                      Nome do Produto *
                     </label>
                     <input
                       type="text"
                       required
                       value={newProdName}
                       onChange={(e) => setNewProdName(e.target.value)}
-                      placeholder="Nome da peça"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                      placeholder="Ex: Vaso Geométrico Ondulado"
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                     />
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div>
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                       Categoria *
                     </label>
-                    <select
-                      value={creatingNewCat ? NEW_OPTION_VALUE : newProdCat}
-                      onChange={(e) => {
-                        if (e.target.value === NEW_OPTION_VALUE) {
-                          setCreatingNewCat(true)
-                          setNewCatInput('')
-                        } else {
-                          setCreatingNewCat(false)
-                          setNewProdCat(e.target.value)
-                        }
-                      }}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
-                    >
-                      {categoryOptions.length === 0 && (
-                        <option value="">Sem categorias ainda</option>
-                      )}
-                      {categoryOptions.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                      <option value={NEW_OPTION_VALUE}>+ Nova categoria...</option>
-                    </select>
-
-                    {creatingNewCat && (
-                      <input
-                        type="text"
-                        required
-                        value={newCatInput}
-                        onChange={(e) => setNewCatInput(e.target.value)}
-                        placeholder="Escreve a categoria..."
-                        className="w-full px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50/40 text-sm"
-                      />
+                    {categoryOptions.length > 0 && !creatingNewCat ? (
+                      <select
+                        value={newProdCat}
+                        onChange={(e) => {
+                          if (e.target.value === NEW_OPTION_VALUE) {
+                            setCreatingNewCat(true)
+                            setNewCatInput('')
+                          } else {
+                            setNewProdCat(e.target.value)
+                            setNewProdSubcat('')
+                          }
+                        }}
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                      >
+                        {categoryOptions.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                        <option value={NEW_OPTION_VALUE}>+ Criar nova categoria...</option>
+                      </select>
+                    ) : (
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          required
+                          value={newCatInput}
+                          onChange={(e) => setNewCatInput(e.target.value)}
+                          placeholder="Escreve a categoria..."
+                          className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                        {categoryOptions.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCreatingNewCat(false)
+                              if (!newProdCat) setNewProdCat(categoryOptions[0])
+                            }}
+                            className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                          >
+                            Lista
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div>
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Subcategoria
+                      Subcategoria (opcional)
                     </label>
-                    <select
-                      value={creatingNewSubcat ? NEW_OPTION_VALUE : newProdSubcat}
-                      onChange={(e) => {
-                        if (e.target.value === NEW_OPTION_VALUE) {
-                          setCreatingNewSubcat(true)
-                          setNewSubcatInput('')
-                        } else {
-                          setCreatingNewSubcat(false)
-                          setNewProdSubcat(e.target.value)
-                        }
-                      }}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
-                    >
-                      <option value="">Sem subcategoria</option>
-                      {newSubcatOptions.map((sub) => (
-                        <option key={sub} value={sub}>
-                          {sub}
-                        </option>
-                      ))}
-                      <option value={NEW_OPTION_VALUE}>+ Nova subcategoria...</option>
-                    </select>
-
-                    {creatingNewSubcat && (
-                      <input
-                        type="text"
-                        value={newSubcatInput}
-                        onChange={(e) => setNewSubcatInput(e.target.value)}
-                        placeholder="Escreve a nova subcategoria..."
-                        className="w-full px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50/40 text-sm"
-                      />
+                    {!creatingNewSubcat ? (
+                      <select
+                        value={newProdSubcat}
+                        onChange={(e) => {
+                          if (e.target.value === NEW_OPTION_VALUE) {
+                            setCreatingNewSubcat(true)
+                            setNewSubcatInput('')
+                          } else {
+                            setNewProdSubcat(e.target.value)
+                          }
+                        }}
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                      >
+                        <option value="">Sem subcategoria</option>
+                        {newSubcatOptions.map((sc) => (
+                          <option key={sc} value={sc}>
+                            {sc}
+                          </option>
+                        ))}
+                        <option value={NEW_OPTION_VALUE}>+ Nova subcategoria...</option>
+                      </select>
+                    ) : (
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={newSubcatInput}
+                          onChange={(e) => setNewSubcatInput(e.target.value)}
+                          placeholder="Escreve subcategoria..."
+                          className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setCreatingNewSubcat(false)}
+                          className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                        >
+                          Lista
+                        </button>
+                      </div>
                     )}
                   </div>
-                </div>
 
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                       Material
@@ -6147,122 +6477,139 @@ export const ManagementPage: React.FC = () => {
                     <select
                       value={newProdMaterial}
                       onChange={(e) => setNewProdMaterial(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white"
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
                     >
-                      {materialsList.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
+                      {materialsList.map((mat) => (
+                        <option key={mat} value={mat}>
+                          {mat}
                         </option>
                       ))}
                     </select>
                   </div>
 
-                  <div className="space-y-2">
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      Cores (escolhe uma ou várias)
+                  <div className="lg:col-span-2">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Imagem do Produto (Upload do PC/Telemóvel ou URL)
                     </label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {colorsList.map((col) => {
-                        const checked = newProdSelectedColors.includes(col)
-                        return (
-                          <button
-                            key={col}
-                            type="button"
-                            onClick={() =>
-                              setNewProdSelectedColors((prev) =>
-                                checked
-                                  ? prev.filter((c) => c !== col)
-                                  : [...prev, col]
-                              )
-                            }
-                            className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${
-                              checked
-                                ? 'bg-slate-900 text-white border-slate-900'
-                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                            }`}
-                          >
-                            {col}
-                          </button>
-                        )
-                      })}
-                    </div>
-                    <input
-                      type="text"
-                      value={newProdExtraColors}
-                      onChange={(e) => setNewProdExtraColors(e.target.value)}
-                      placeholder="Outras cores extra (separadas por vírgula)..."
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs"
-                    />
-                  </div>
-                </div>
-
-                {renderSizeTiersEditor(newProdSizeTiers, setNewProdSizeTiers)}
-
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>
-                          {uploadingNewImg ? 'A carregar...' : 'Carregar Imagem'}
-                        </span>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={newProdImg}
+                        onChange={(e) => setNewProdImg(e.target.value)}
+                        placeholder="https://... ou carrega uma foto"
+                        className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                      <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer shrink-0">
+                        <Upload className="w-3.5 h-3.5 text-amber-600" />
+                        <span>{uploadingNewImg ? 'A carregar...' : 'Carregar Foto'}</span>
                         <input
                           type="file"
                           accept="image/*"
                           onChange={handleNewProductImageUpload}
-                          disabled={uploadingNewImg}
                           className="hidden"
                         />
                       </label>
-                      <span className="text-[11px] text-slate-400">
-                        ou cola URL abaixo
-                      </span>
                     </div>
-                    <input
-                      type="url"
-                      value={newProdImg}
-                      onChange={(e) => setNewProdImg(e.target.value)}
-                      placeholder="URL da imagem (opcional)"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <textarea
-                      rows={2}
-                      value={newProdDesc}
-                      onChange={(e) => setNewProdDesc(e.target.value)}
-                      placeholder="Descrição curta da peça..."
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-                    />
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Cores Disponíveis (seleciona da lista)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTab('materials')}
+                      className="text-[11px] font-semibold text-amber-700 hover:underline"
+                    >
+                      Gerir lista de cores
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {colorsList.map((col) => {
+                      const active = newProdSelectedColors.includes(col)
+                      return (
+                        <button
+                          key={col}
+                          type="button"
+                          onClick={() =>
+                            setNewProdSelectedColors((prev) =>
+                              prev.includes(col)
+                                ? prev.filter((c) => c !== col)
+                                : [...prev, col]
+                            )
+                          }
+                          className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                            active
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          {col}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  <input
+                    type="text"
+                    value={newProdExtraColors}
+                    onChange={(e) => setNewProdExtraColors(e.target.value)}
+                    placeholder="Cores extra separadas por vírgula (opcional)..."
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs"
+                  />
+                </div>
+
+                {renderSizeTiersEditor(newProdSizeTiers, setNewProdSizeTiers)}
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Descrição
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={newProdDesc}
+                    onChange={(e) => setNewProdDesc(e.target.value)}
+                    placeholder="Detalhes da peça, dimensões, acabamentos..."
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
                   <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={newProdActive}
                       onChange={(e) => setNewProdActive(e.target.checked)}
-                      className="rounded border-slate-300"
                     />
-                    <span>Ativo no catálogo público</span>
+                    <span>Visível no catálogo público</span>
                   </label>
 
-                  <button
-                    type="submit"
-                    disabled={savingProd}
-                    className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-sm font-semibold disabled:opacity-60"
-                  >
-                    {savingProd ? 'A guardar...' : 'Guardar Produto'}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setProductsSubView('list')}
+                      className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingProd}
+                      className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold disabled:opacity-60"
+                    >
+                      {savingProd ? 'A guardar...' : 'Guardar Produto'}
+                    </button>
+                  </div>
                 </div>
               </form>
             )}
 
             {productsSubView === 'list' && (
-              <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <>
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div>
                     <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                       Pesquisar
@@ -6272,7 +6619,7 @@ export const ManagementPage: React.FC = () => {
                       value={prodFilterText}
                       onChange={(e) => setProdFilterText(e.target.value)}
                       placeholder="Nome, cor, material..."
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
                     />
                   </div>
 
@@ -6286,7 +6633,7 @@ export const ManagementPage: React.FC = () => {
                         setProdFilterCat(e.target.value)
                         setProdFilterSubcat('Todas')
                       }}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
                     >
                       {prodFilterCategories.map((c) => (
                         <option key={c} value={c}>
@@ -6303,11 +6650,11 @@ export const ManagementPage: React.FC = () => {
                     <select
                       value={prodFilterSubcat}
                       onChange={(e) => setProdFilterSubcat(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
                     >
-                      {prodFilterSubcategories.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
+                      {prodFilterSubcategories.map((sc) => (
+                        <option key={sc} value={sc}>
+                          {sc}
                         </option>
                       ))}
                     </select>
@@ -6315,7 +6662,7 @@ export const ManagementPage: React.FC = () => {
 
                   <div>
                     <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                      Estado
+                      Estado no Site
                     </label>
                     <select
                       value={prodFilterStatus}
@@ -6324,25 +6671,25 @@ export const ManagementPage: React.FC = () => {
                           e.target.value as 'Todos' | 'Ativos' | 'Ocultos'
                         )
                       }
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
                     >
                       <option value="Todos">Todos</option>
-                      <option value="Ativos">Ativos</option>
+                      <option value="Ativos">Visíveis no site</option>
                       <option value="Ocultos">Ocultos</option>
                     </select>
                   </div>
                 </div>
 
                 {editingProdId && (
-                  <div className="p-4 sm:p-5 rounded-2xl border-2 border-slate-900 bg-[#f8f9fb] space-y-4">
+                  <div className="bg-white border-2 border-slate-900 rounded-2xl p-5 space-y-4">
                     <div className="flex items-center justify-between">
-                      <h3 className="font-display text-sm font-bold text-slate-900">
+                      <h2 className="font-display text-base font-bold text-slate-900">
                         Editar Produto
-                      </h3>
+                      </h2>
                       <button
                         type="button"
                         onClick={cancelEditingProduct}
-                        className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70"
+                        className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -6356,9 +6703,9 @@ export const ManagementPage: React.FC = () => {
                           onSubmit={(e) => handleSaveEditedProduct(e, prod)}
                           className="space-y-4"
                         >
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                             <div>
-                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                                 Nome *
                               </label>
                               <input
@@ -6366,196 +6713,199 @@ export const ManagementPage: React.FC = () => {
                                 required
                                 value={editProdName}
                                 onChange={(e) => setEditProdName(e.target.value)}
-                                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs"
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
                               />
                             </div>
 
-                            <div className="space-y-1.5">
-                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                            <div>
+                              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                                 Categoria *
                               </label>
-                              <select
-                                value={
-                                  editingCreatingNewCat ? NEW_OPTION_VALUE : editProdCat
-                                }
-                                onChange={(e) => {
-                                  if (e.target.value === NEW_OPTION_VALUE) {
-                                    setEditingCreatingNewCat(true)
-                                    setEditNewCatInput('')
-                                  } else {
-                                    setEditingCreatingNewCat(false)
-                                    setEditProdCat(e.target.value)
-                                  }
-                                }}
-                                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs"
-                              >
-                                {categoryOptions.map((cat) => (
-                                  <option key={cat} value={cat}>
-                                    {cat}
+                              {!editingCreatingNewCat ? (
+                                <select
+                                  value={editProdCat}
+                                  onChange={(e) => {
+                                    if (e.target.value === NEW_OPTION_VALUE) {
+                                      setEditingCreatingNewCat(true)
+                                      setEditNewCatInput('')
+                                    } else {
+                                      setEditProdCat(e.target.value)
+                                    }
+                                  }}
+                                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                                >
+                                  {categoryOptions.map((c) => (
+                                    <option key={c} value={c}>
+                                      {c}
+                                    </option>
+                                  ))}
+                                  <option value={NEW_OPTION_VALUE}>
+                                    + Nova categoria...
                                   </option>
-                                ))}
-                                <option value={NEW_OPTION_VALUE}>
-                                  + Nova categoria...
-                                </option>
-                              </select>
-                              {editingCreatingNewCat && (
-                                <input
-                                  type="text"
-                                  required
-                                  value={editNewCatInput}
-                                  onChange={(e) => setEditNewCatInput(e.target.value)}
-                                  placeholder="Escreve a categoria..."
-                                  className="w-full px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 text-xs"
-                                />
+                                </select>
+                              ) : (
+                                <div className="flex gap-1.5">
+                                  <input
+                                    type="text"
+                                    required
+                                    value={editNewCatInput}
+                                    onChange={(e) => setEditNewCatInput(e.target.value)}
+                                    placeholder="Nova categoria..."
+                                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingCreatingNewCat(false)}
+                                    className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
+                                  >
+                                    Lista
+                                  </button>
+                                </div>
                               )}
                             </div>
 
-                            <div className="space-y-1.5">
-                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                            <div>
+                              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                                 Subcategoria
                               </label>
-                              <select
-                                value={
-                                  editingCreatingNewSubcat
-                                    ? NEW_OPTION_VALUE
-                                    : editProdSubcat
-                                }
-                                onChange={(e) => {
-                                  if (e.target.value === NEW_OPTION_VALUE) {
-                                    setEditingCreatingNewSubcat(true)
-                                    setEditNewSubcatInput('')
-                                  } else {
-                                    setEditingCreatingNewSubcat(false)
-                                    setEditProdSubcat(e.target.value)
-                                  }
-                                }}
-                                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs"
-                              >
-                                <option value="">Sem subcategoria</option>
-                                {editSubcatOptions.map((sub) => (
-                                  <option key={sub} value={sub}>
-                                    {sub}
+                              {!editingCreatingNewSubcat ? (
+                                <select
+                                  value={editProdSubcat}
+                                  onChange={(e) => {
+                                    if (e.target.value === NEW_OPTION_VALUE) {
+                                      setEditingCreatingNewSubcat(true)
+                                      setEditNewSubcatInput('')
+                                    } else {
+                                      setEditProdSubcat(e.target.value)
+                                    }
+                                  }}
+                                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                                >
+                                  <option value="">Sem subcategoria</option>
+                                  {editSubcatOptions.map((sc) => (
+                                    <option key={sc} value={sc}>
+                                      {sc}
+                                    </option>
+                                  ))}
+                                  <option value={NEW_OPTION_VALUE}>
+                                    + Nova subcategoria...
                                   </option>
-                                ))}
-                                <option value={NEW_OPTION_VALUE}>
-                                  + Nova subcategoria...
-                                </option>
-                              </select>
-                              {editingCreatingNewSubcat && (
-                                <input
-                                  type="text"
-                                  value={editNewSubcatInput}
-                                  onChange={(e) => setEditNewSubcatInput(e.target.value)}
-                                  placeholder="Escreve a subcategoria..."
-                                  className="w-full px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 text-xs"
-                                />
+                                </select>
+                              ) : (
+                                <div className="flex gap-1.5">
+                                  <input
+                                    type="text"
+                                    value={editNewSubcatInput}
+                                    onChange={(e) => setEditNewSubcatInput(e.target.value)}
+                                    placeholder="Nova subcategoria..."
+                                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingCreatingNewSubcat(false)}
+                                    className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
+                                  >
+                                    Lista
+                                  </button>
+                                </div>
                               )}
                             </div>
-                          </div>
 
-                          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                             <div>
-                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                                 Material
                               </label>
                               <select
                                 value={editProdMaterial}
                                 onChange={(e) => setEditProdMaterial(e.target.value)}
-                                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs"
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
                               >
-                                {!materialsList.includes(editProdMaterial) &&
-                                  editProdMaterial && (
-                                    <option value={editProdMaterial}>
-                                      {editProdMaterial}
-                                    </option>
-                                  )}
-                                {materialsList.map((m) => (
-                                  <option key={m} value={m}>
-                                    {m}
+                                {materialsList.map((mat) => (
+                                  <option key={mat} value={mat}>
+                                    {mat}
                                   </option>
                                 ))}
                               </select>
                             </div>
 
-                            <div className="space-y-1.5">
-                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                                Cores
+                            <div className="lg:col-span-2">
+                              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                                Imagem (Upload ou URL)
                               </label>
-                              <div className="flex flex-wrap gap-1.5">
-                                {colorsList.map((col) => {
-                                  const checked = editProdSelectedColors.includes(col)
-                                  return (
-                                    <button
-                                      key={col}
-                                      type="button"
-                                      onClick={() =>
-                                        setEditProdSelectedColors((prev) =>
-                                          checked
-                                            ? prev.filter((c) => c !== col)
-                                            : [...prev, col]
-                                        )
-                                      }
-                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
-                                        checked
-                                          ? 'bg-slate-900 text-white border-slate-900'
-                                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                                      }`}
-                                    >
-                                      {col}
-                                    </button>
-                                  )
-                                })}
-                              </div>
-                              <input
-                                type="text"
-                                value={editProdExtraColors}
-                                onChange={(e) => setEditProdExtraColors(e.target.value)}
-                                placeholder="Outras cores extra..."
-                                className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs"
-                              />
-                            </div>
-                          </div>
-
-                          {renderSizeTiersEditor(editProdSizeTiers, setEditProdSizeTiers)}
-
-                          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                            <div className="space-y-1.5">
-                              <div className="flex items-center gap-2">
-                                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 cursor-pointer">
-                                  <Upload className="w-3.5 h-3.5" />
+                              <div className="flex flex-col sm:flex-row gap-2">
+                                <input
+                                  type="text"
+                                  value={editProdImg}
+                                  onChange={(e) => setEditProdImg(e.target.value)}
+                                  placeholder="https://... ou carrega uma foto"
+                                  className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                                />
+                                <label className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold cursor-pointer shrink-0">
+                                  <Upload className="w-3.5 h-3.5 text-amber-600" />
                                   <span>
-                                    {uploadingEditImg ? 'A carregar...' : 'Trocar Imagem'}
+                                    {uploadingEditImg ? 'A carregar...' : 'Nova Foto'}
                                   </span>
                                   <input
                                     type="file"
                                     accept="image/*"
                                     onChange={handleEditProductImageUpload}
-                                    disabled={uploadingEditImg}
                                     className="hidden"
                                   />
                                 </label>
                               </div>
-                              <input
-                                type="url"
-                                value={editProdImg}
-                                onChange={(e) => setEditProdImg(e.target.value)}
-                                placeholder="URL da imagem..."
-                                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs"
-                              />
                             </div>
+                          </div>
 
-                            <div>
-                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                                Descrição
-                              </label>
-                              <input
-                                type="text"
-                                value={editProdDesc}
-                                onChange={(e) => setEditProdDesc(e.target.value)}
-                                placeholder="Descrição..."
-                                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs"
-                              />
+                          <div className="space-y-1.5">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                              Cores
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {colorsList.map((col) => {
+                                const active = editProdSelectedColors.includes(col)
+                                return (
+                                  <button
+                                    key={col}
+                                    type="button"
+                                    onClick={() =>
+                                      setEditProdSelectedColors((prev) =>
+                                        prev.includes(col)
+                                          ? prev.filter((c) => c !== col)
+                                          : [...prev, col]
+                                      )
+                                    }
+                                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold border ${
+                                      active
+                                        ? 'bg-slate-900 text-white border-slate-900'
+                                        : 'bg-white text-slate-700 border-slate-200'
+                                    }`}
+                                  >
+                                    {col}
+                                  </button>
+                                )
+                              })}
                             </div>
+                            <input
+                              type="text"
+                              value={editProdExtraColors}
+                              onChange={(e) => setEditProdExtraColors(e.target.value)}
+                              placeholder="Outras cores separadas por vírgula..."
+                              className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                            />
+                          </div>
+
+                          {renderSizeTiersEditor(editProdSizeTiers, setEditProdSizeTiers)}
+
+                          <div>
+                            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                              Descrição
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={editProdDesc}
+                              onChange={(e) => setEditProdDesc(e.target.value)}
+                              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                            />
                           </div>
 
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -6565,21 +6915,21 @@ export const ManagementPage: React.FC = () => {
                                 checked={editProdActive}
                                 onChange={(e) => setEditProdActive(e.target.checked)}
                               />
-                              <span>Ativo no catálogo</span>
+                              <span>Visível no site público</span>
                             </label>
 
                             <div className="flex gap-2">
                               <button
                                 type="button"
                                 onClick={cancelEditingProduct}
-                                className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold"
+                                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
                               >
                                 Cancelar
                               </button>
                               <button
                                 type="submit"
                                 disabled={savingEditProd}
-                                className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+                                className="px-5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
                               >
                                 {savingEditProd ? 'A guardar...' : 'Guardar Alterações'}
                               </button>
@@ -6590,159 +6940,122 @@ export const ManagementPage: React.FC = () => {
                   </div>
                 )}
 
-                <div className="overflow-x-auto">
+                <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
                   <table className="w-full text-left border-collapse min-w-[780px]">
                     <thead>
                       <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                        <th className="py-3 px-3">Produto</th>
-                        <th className="py-3 px-3">Categoria / Subcat.</th>
-                        <th className="py-3 px-3">Material &amp; Cores</th>
-                        <th className="py-3 px-3">Escalas (cm / €)</th>
-                        <th className="py-3 px-3">Estado</th>
-                        <th className="py-3 px-3 text-right">Ações</th>
+                        <th className="py-3.5 px-4">Produto</th>
+                        <th className="py-3.5 px-4">Categoria / Subcat.</th>
+                        <th className="py-3.5 px-4">Material &amp; Cores</th>
+                        <th className="py-3.5 px-4">Tamanhos &amp; Custos Est.</th>
+                        <th className="py-3.5 px-4">Site</th>
+                        <th className="py-3.5 px-4 text-right">Ações</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-sm">
-                      {filteredProducts.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={6}
-                            className="py-8 px-3 text-center text-xs text-slate-500"
+                      {filteredProducts.map((prod) => {
+                        const active = isProductActive(prod)
+                        const sub = getProductSubcat(prod)
+                        const tiers = normalizeTiers(
+                          prod.size_estimates || savedSizeMap[prod.id]
+                        )
+                        return (
+                          <tr
+                            key={prod.id}
+                            className={`hover:bg-slate-50/70 ${!active ? 'opacity-60' : ''}`}
                           >
-                            Nenhum produto corresponde aos filtros selecionados.
-                          </td>
-                        </tr>
-                      ) : (
-                        filteredProducts.map((prod) => {
-                          const sub = getProductSubcat(prod)
-                          const activeFlag = isProductActive(prod)
-                          const tiers = normalizeTiers(
-                            prod.size_estimates || savedSizeMap[prod.id]
-                          )
-                          const filledTiers = tiers.filter(
-                            (t) => t.sizeCm || Number(t.estimatedCost) > 0
-                          )
-
-                          return (
-                            <tr key={prod.id} className="hover:bg-slate-50/70">
-                              <td className="py-3 px-3">
-                                <div className="flex items-center gap-3">
-                                  {prod.image_url ? (
-                                    <img
-                                      src={prod.image_url}
-                                      alt={prod.name}
-                                      className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
-                                    />
-                                  ) : (
-                                    <div className="w-10 h-10 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
-                                      <Package className="w-4 h-4 text-slate-400" />
-                                    </div>
-                                  )}
-                                  <div>
-                                    <div className="font-semibold text-slate-900">
-                                      {prod.name}
-                                    </div>
-                                    {prod.description && (
-                                      <div className="text-xs text-slate-500 line-clamp-1 max-w-xs">
-                                        {prod.description}
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                              </td>
-                              <td className="py-3 px-3">
-                                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800">
-                                  {prod.category}
-                                </span>
-                                {sub && (
-                                  <div className="text-[11px] text-slate-500 mt-1">
-                                    {sub}
-                                  </div>
-                                )}
-                              </td>
-                              <td className="py-3 px-3 text-xs text-slate-600 max-w-[200px]">
-                                <div className="truncate">
-                                  {prod.materials_colors || '—'}
-                                </div>
-                              </td>
-                              <td className="py-3 px-3 text-xs text-slate-700">
-                                {filledTiers.length > 0 ? (
-                                  <div className="space-y-0.5">
-                                    {filledTiers.map((t, i) => (
-                                      <div key={i} className="text-[11px]">
-                                        <span className="font-semibold">{t.label}:</span>{' '}
-                                        {t.sizeCm ? `${t.sizeCm} cm` : '—'} ·{' '}
-                                        <span className="font-semibold text-emerald-700">
-                                          {Number(t.estimatedCost || 0).toFixed(2)} €
-                                        </span>
-                                      </div>
-                                    ))}
-                                  </div>
-                                ) : (
-                                  <span className="text-[11px] text-slate-400">
-                                    Sem estimativa
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-3 px-3">
-                                <span
-                                  className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
-                                    activeFlag
-                                      ? 'bg-emerald-50 text-emerald-800'
-                                      : 'bg-slate-100 text-slate-600'
-                                  }`}
-                                >
-                                  {activeFlag ? (
-                                    <>
-                                      <Eye className="w-3 h-3" /> Ativo
-                                    </>
-                                  ) : (
-                                    <>
-                                      <EyeOff className="w-3 h-3" /> Oculto
-                                    </>
-                                  )}
-                                </span>
-                              </td>
-                              <td className="py-3 px-3 text-right whitespace-nowrap space-x-1">
-                                <button
-                                  type="button"
-                                  onClick={() => toggleProductActive(prod)}
-                                  title={
-                                    activeFlag ? 'Ocultar do site' : 'Mostrar no site'
+                            <td className="py-3.5 px-4">
+                              <div className="flex items-center gap-3">
+                                <img
+                                  src={
+                                    prod.image_url ||
+                                    'https://images.unsplash.com/photo-1612815154858-60aa4c59eaa6?auto=format&fit=crop&w=200&q=80'
                                   }
-                                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
-                                >
-                                  {activeFlag ? (
-                                    <EyeOff className="w-4 h-4" />
-                                  ) : (
-                                    <Eye className="w-4 h-4" />
+                                  alt={prod.name}
+                                  className="w-11 h-11 rounded-xl object-cover bg-slate-100 shrink-0"
+                                />
+                                <div>
+                                  <div className="font-semibold text-slate-900">
+                                    {prod.name}
+                                  </div>
+                                  {prod.description && (
+                                    <div className="text-xs text-slate-500 line-clamp-1 max-w-xs">
+                                      {prod.description}
+                                    </div>
                                   )}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => startEditingProduct(prod)}
-                                  title="Editar produto"
-                                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
-                                >
-                                  <Pencil className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteProduct(prod)}
-                                  title="Eliminar produto"
-                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </td>
-                            </tr>
-                          )
-                        })
-                      )}
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-amber-800">
+                                {prod.category}
+                              </span>
+                              {sub && (
+                                <div className="text-[11px] text-slate-500 mt-1">{sub}</div>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-4 text-xs text-slate-600 max-w-[210px]">
+                              {prod.materials_colors || '—'}
+                            </td>
+                            <td className="py-3.5 px-4 text-xs text-slate-700 space-y-0.5">
+                              {tiers.map((t, idx) => (
+                                <div key={`${t.label}-${idx}`} className="whitespace-nowrap">
+                                  <span className="font-semibold">{t.label}</span>
+                                  {t.sizeCm ? ` (${t.sizeCm}cm)` : ''}:{' '}
+                                  <span className="font-bold text-slate-900">
+                                    {Number(t.estimatedCost || 0).toFixed(2)} €
+                                  </span>
+                                </div>
+                              ))}
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <button
+                                type="button"
+                                onClick={() => toggleProductActive(prod)}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold ${
+                                  active
+                                    ? 'bg-emerald-50 text-emerald-800'
+                                    : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {active ? (
+                                  <>
+                                    <Eye className="w-3.5 h-3.5" />
+                                    <span>Ativo</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <EyeOff className="w-3.5 h-3.5" />
+                                    <span>Oculto</span>
+                                  </>
+                                )}
+                              </button>
+                            </td>
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-1">
+                              <button
+                                type="button"
+                                onClick={() => startEditingProduct(prod)}
+                                title="Editar produto"
+                                className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteProduct(prod)}
+                                title="Eliminar produto"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>
-              </div>
+              </>
             )}
           </div>
         )}
@@ -6755,7 +7068,7 @@ export const ManagementPage: React.FC = () => {
                 Fornecedores
               </h1>
               <p className="text-sm text-slate-500">
-                Contactos, localização e artigos que cada fornecedor fornece.
+                Guarda contactos, localizações e artigos que cada fornecedor vende.
               </p>
             </div>
 
@@ -6772,10 +7085,11 @@ export const ManagementPage: React.FC = () => {
                   required
                   value={supName}
                   onChange={(e) => setSupName(e.target.value)}
-                  placeholder="Ex: Filamentos 3D PT"
+                  placeholder="Ex: Bambu Lab / Loja 3D"
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
+
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                   Telefone / WhatsApp
@@ -6788,9 +7102,10 @@ export const ManagementPage: React.FC = () => {
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
+
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Email / Website
+                  Email ou Website
                 </label>
                 <input
                   type="text"
@@ -6800,30 +7115,33 @@ export const ManagementPage: React.FC = () => {
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
+
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Localização
+                  Localização / Envio
                 </label>
                 <input
                   type="text"
                   value={supLocation}
                   onChange={(e) => setSupLocation(e.target.value)}
-                  placeholder="Ex: Porto / Online"
+                  placeholder="Ex: Porto / Envio nacional"
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
+
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Artigos Fornecidos (separados por vírgula)
+                  Artigos que Vende (separados por vírgula)
                 </label>
                 <input
                   type="text"
                   value={supArticlesText}
                   onChange={(e) => setSupArticlesText(e.target.value)}
-                  placeholder="Ex: PLA, PETG, Bobinas, Embalagens"
+                  placeholder="Ex: PLA, PLA Matte, PETG, Bicos, Ímanes"
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
+
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                   Notas
@@ -6832,16 +7150,17 @@ export const ManagementPage: React.FC = () => {
                   type="text"
                   value={supNotes}
                   onChange={(e) => setSupNotes(e.target.value)}
-                  placeholder="Portes, prazos, condições..."
+                  placeholder="Portes grátis, descontos em bobinas..."
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
+
               <div className="sm:col-span-2 lg:col-span-3 flex justify-end">
                 <button
                   type="submit"
                   className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold"
                 >
-                  + Adicionar Fornecedor
+                  Adicionar Fornecedor
                 </button>
               </div>
             </form>
@@ -6860,6 +7179,7 @@ export const ManagementPage: React.FC = () => {
                     <X className="w-4 h-4" />
                   </button>
                 </div>
+
                 {suppliers
                   .filter((s) => s.id === editingSupplierId)
                   .map((sup) => (
@@ -6887,14 +7207,14 @@ export const ManagementPage: React.FC = () => {
                         type="text"
                         value={editSupEmailOrSite}
                         onChange={(e) => setEditSupEmailOrSite(e.target.value)}
-                        placeholder="Email / Website"
+                        placeholder="Email ou Website"
                         className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                       />
                       <input
                         type="text"
                         value={editSupLocation}
                         onChange={(e) => setEditSupLocation(e.target.value)}
-                        placeholder="Localização"
+                        placeholder="Localização / Envio"
                         className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                       />
                       <input
@@ -6935,48 +7255,56 @@ export const ManagementPage: React.FC = () => {
               {suppliers.map((sup) => (
                 <div
                   key={sup.id}
-                  className="bg-white border border-slate-200 rounded-2xl p-5 flex items-start justify-between gap-4"
+                  className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3"
                 >
-                  <div className="space-y-2">
-                    <div className="font-bold text-slate-900 text-base">{sup.name}</div>
-                    <div className="text-xs text-slate-600 space-y-0.5">
-                      {sup.contact && <div>Contacto: {sup.contact}</div>}
-                      {sup.emailOrSite && <div>Site / Email: {sup.emailOrSite}</div>}
-                      {sup.location && <div>Local: {sup.location}</div>}
-                    </div>
-                    {sup.articles && sup.articles.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {sup.articles.map((art) => (
-                          <span
-                            key={art}
-                            className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800"
-                          >
-                            {art}
-                          </span>
-                        ))}
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="font-display font-bold text-slate-900">
+                        {sup.name}
+                      </h3>
+                      <div className="text-xs text-slate-500 mt-0.5 space-y-0.5">
+                        {sup.contact && <div>Contacto: {sup.contact}</div>}
+                        {sup.emailOrSite && <div>Email/Site: {sup.emailOrSite}</div>}
+                        {sup.location && <div>Local: {sup.location}</div>}
                       </div>
-                    )}
-                    {sup.notes && (
-                      <div className="text-xs text-slate-500 pt-1">{sup.notes}</div>
-                    )}
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => startEditingSupplier(sup)}
+                        className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSupplier(sup)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => startEditingSupplier(sup)}
-                      className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
-                    >
-                      <Pencil className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteSupplier(sup)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
+                  {sup.articles && sup.articles.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {sup.articles.map((art) => (
+                        <span
+                          key={art}
+                          className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700"
+                        >
+                          {art}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {sup.notes && (
+                    <p className="text-xs text-slate-500 border-t border-slate-100 pt-2">
+                      {sup.notes}
+                    </p>
+                  )}
                 </div>
               ))}
             </div>
@@ -6992,7 +7320,7 @@ export const ManagementPage: React.FC = () => {
                   Compras a Fornecedores
                 </h1>
                 <p className="text-sm text-slate-500">
-                  Total comprado: {metrics.totalPurchases.toFixed(2)} €
+                  Total gasto em compras: {metrics.totalPurchases.toFixed(2)} €
                 </p>
               </div>
               <button
@@ -7001,7 +7329,7 @@ export const ManagementPage: React.FC = () => {
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold self-start"
               >
                 <Plus className="w-4 h-4" />
-                <span>{showNewPurchaseForm ? 'Fechar Compra' : 'Nova Compra'}</span>
+                <span>{showNewPurchaseForm ? 'Fechar Formulário' : 'Nova Compra'}</span>
               </button>
             </div>
 
@@ -7025,31 +7353,21 @@ export const ManagementPage: React.FC = () => {
                           {s.name}
                         </option>
                       ))}
+                      {suppliers.length === 0 && (
+                        <option value="Fornecedor">Fornecedor</option>
+                      )}
                     </select>
                   </div>
 
-                  <div>
+                  <div className="lg:col-span-2">
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Descrição Geral da Compra
+                      Descrição da Compra *
                     </label>
                     <input
                       type="text"
                       value={purDesc}
                       onChange={(e) => setPurDesc(e.target.value)}
-                      placeholder="Ex: Bobinas PLA+ e embalagem"
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Valor Total (€)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={purAmount}
-                      onChange={(e) => setPurAmount(e.target.value)}
+                      placeholder="Ex: 6x Bobinas PLA Matte + bicos 0.4mm"
                       className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                     />
                   </div>
@@ -7069,25 +7387,38 @@ export const ManagementPage: React.FC = () => {
                       <option value="Concluída">Concluída</option>
                     </select>
                   </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Valor Total (€) *
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      required
+                      value={purAmount}
+                      onChange={(e) => setPurAmount(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
                 </div>
 
                 <div className="pt-3 border-t border-slate-100 space-y-2.5">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    Linhas detalhadas (ex: vários materiais/cores ou bobinas na mesma compra)
+                    Linhas detalhadas (ex: vários materiais/cores numa mesma compra)
                   </div>
-
                   <div className="grid grid-cols-1 sm:grid-cols-6 gap-2">
                     <input
                       type="text"
                       value={lineLabel}
                       onChange={(e) => setLineLabel(e.target.value)}
-                      placeholder="Item (ex: Bobina PLA)"
+                      placeholder="Artigo / bobina"
                       className="sm:col-span-2 px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
                     />
                     <select
                       value={lineMaterial}
                       onChange={(e) => setLineMaterial(e.target.value)}
-                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs"
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
                     >
                       {materialsList.map((m) => (
                         <option key={m} value={m}>
@@ -7098,7 +7429,7 @@ export const ManagementPage: React.FC = () => {
                     <select
                       value={lineColor}
                       onChange={(e) => setLineColor(e.target.value)}
-                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs"
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
                     >
                       {colorsList.map((c) => (
                         <option key={c} value={c}>
@@ -7112,7 +7443,7 @@ export const ManagementPage: React.FC = () => {
                         min="1"
                         value={lineSpools}
                         onChange={(e) => setLineSpools(e.target.value)}
-                        title="Quantidade / Bobinas"
+                        title="Quantidade"
                         className="w-16 px-2 py-1.5 rounded-xl border border-slate-200 text-xs"
                       />
                       <input
@@ -7141,11 +7472,8 @@ export const ManagementPage: React.FC = () => {
                           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-medium text-slate-800"
                         >
                           <span>
-                            {l.spools}x {l.label}
-                            {l.material ? ` (${l.material}` : ''}
-                            {l.color ? ` · ${l.color}` : ''}
-                            {l.material ? ')' : ''} —{' '}
-                            {(l.spools * l.unitPrice).toFixed(2)} €
+                            {l.spools}x {l.label} ({l.material} · {l.color} ·{' '}
+                            {(l.spools * l.unitPrice).toFixed(2)} €)
                           </span>
                           <button
                             type="button"
@@ -7167,7 +7495,7 @@ export const ManagementPage: React.FC = () => {
                     type="submit"
                     className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-sm font-semibold"
                   >
-                    Guardar Compra
+                    Registar Compra
                   </button>
                 </div>
               </form>
@@ -7187,6 +7515,7 @@ export const ManagementPage: React.FC = () => {
                     <X className="w-4 h-4" />
                   </button>
                 </div>
+
                 {purchases
                   .filter((p) => p.id === editingPurchaseId)
                   .map((pur) => (
@@ -7208,30 +7537,34 @@ export const ManagementPage: React.FC = () => {
                         required
                         value={editPurDesc}
                         onChange={(e) => setEditPurDesc(e.target.value)}
-                        placeholder="Descrição"
+                        placeholder="Descrição *"
                         className="lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 text-sm"
                       />
                       <input
                         type="number"
                         step="0.01"
+                        required
                         value={editPurAmount}
                         onChange={(e) => setEditPurAmount(e.target.value)}
-                        placeholder="Valor (€)"
                         className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                       />
                       <select
                         value={editPurStatus}
                         onChange={(e) =>
-                          setEditPurStatus(
-                            e.target.value as 'Pendente' | 'Concluída'
-                          )
+                          setEditPurStatus(e.target.value as 'Pendente' | 'Concluída')
                         }
                         className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
                       >
                         <option value="Pendente">Pendente</option>
                         <option value="Concluída">Concluída</option>
                       </select>
-                      <div className="sm:col-span-2 lg:col-span-5 flex justify-end gap-2">
+                      <input
+                        type="date"
+                        value={editPurDate}
+                        onChange={(e) => setEditPurDate(e.target.value)}
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                      <div className="sm:col-span-2 lg:col-span-4 flex justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => setEditingPurchaseId(null)}
@@ -7252,7 +7585,7 @@ export const ManagementPage: React.FC = () => {
             )}
 
             <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[700px]">
+              <table className="w-full text-left border-collapse min-w-[740px]">
                 <thead>
                   <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                     <th className="py-3.5 px-4">Data</th>
@@ -7264,45 +7597,45 @@ export const ManagementPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
-                  {purchases.map((p) => (
-                    <tr key={p.id} className="hover:bg-slate-50/70">
+                  {purchases.map((pur) => (
+                    <tr key={pur.id} className="hover:bg-slate-50/70">
                       <td className="py-3.5 px-4 font-mono text-xs text-slate-500">
-                        {p.date}
+                        {pur.date}
                       </td>
                       <td className="py-3.5 px-4 font-semibold text-slate-900">
-                        {p.supplierName}
+                        {pur.supplierName}
                       </td>
-                      <td className="py-3.5 px-4 text-slate-700">{p.description}</td>
+                      <td className="py-3.5 px-4 text-slate-700">{pur.description}</td>
                       <td className="py-3.5 px-4">
                         <span
                           className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
-                            p.status === 'Concluída'
+                            pur.status === 'Concluída'
                               ? 'bg-emerald-50 text-emerald-800'
                               : 'bg-amber-50 text-amber-800'
                           }`}
                         >
-                          {p.status}
+                          {pur.status}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 text-right font-semibold text-slate-900">
-                        {p.amount.toFixed(2)} €
+                      <td className="py-3.5 px-4 text-right font-bold text-slate-900">
+                        {pur.amount.toFixed(2)} €
                       </td>
                       <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-1">
                         <button
                           type="button"
-                          onClick={() => startEditingPurchase(p)}
+                          onClick={() => startEditingPurchase(pur)}
                           title="Editar compra"
                           className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
                         >
-                          <Pencil className="w-4 h-4" />
+                          <Pencil className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDeletePurchase(p)}
+                          onClick={() => handleDeletePurchase(pur)}
                           title="Eliminar compra"
                           className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </td>
                     </tr>
@@ -7313,7 +7646,7 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* NOTÍCIAS (PÁGINA INICIAL) */}
+        {/* NOTÍCIAS (HOME) */}
         {tab === 'news' && (
           <div className="space-y-6">
             <div>
@@ -7321,7 +7654,7 @@ export const ManagementPage: React.FC = () => {
                 Notícias &amp; Novidades (Página Inicial)
               </h1>
               <p className="text-sm text-slate-500">
-                Publica novidades, filamentos ou promoções que aparecem na HomePage.
+                Publica novidades, promoções ou lançamentos que aparecem na secção de notícias da Home.
               </p>
             </div>
 
@@ -7339,10 +7672,11 @@ export const ManagementPage: React.FC = () => {
                     required
                     value={newNewsTitle}
                     onChange={(e) => setNewNewsTitle(e.target.value)}
-                    placeholder="Ex: Novos filamentos PLA Matte em stock!"
+                    placeholder="Ex: Novos filamentos PLA Matte disponíveis"
                     className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                   />
                 </div>
+
                 <div>
                   <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                     Etiqueta
@@ -7351,7 +7685,7 @@ export const ManagementPage: React.FC = () => {
                     type="text"
                     value={newNewsTag}
                     onChange={(e) => setNewNewsTag(e.target.value)}
-                    placeholder="Novidade"
+                    placeholder="Novidade / Feira / Promoção"
                     className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                   />
                 </div>
@@ -7359,46 +7693,41 @@ export const ManagementPage: React.FC = () => {
 
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Resumo / Texto *
+                  Resumo *
                 </label>
                 <textarea
                   rows={2}
                   required
                   value={newNewsSummary}
                   onChange={(e) => setNewNewsSummary(e.target.value)}
-                  placeholder="Escreve uma mensagem curta para a página inicial..."
+                  placeholder="Escreve uma breve descrição para a notícia..."
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
 
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>
-                      {uploadingNewsImg
-                        ? 'A carregar...'
-                        : 'Carregar Imagem da Notícia'}
-                    </span>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Imagem da Notícia (Upload do PC/Telemóvel ou URL opcional)
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={newNewsImg}
+                    onChange={(e) => setNewNewsImg(e.target.value)}
+                    placeholder="https://... ou carrega uma foto"
+                    className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                  <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer shrink-0">
+                    <Upload className="w-3.5 h-3.5 text-amber-600" />
+                    <span>{uploadingNewsImg ? 'A carregar...' : 'Carregar Foto'}</span>
                     <input
                       type="file"
                       accept="image/*"
                       onChange={handleNewNewsImageUpload}
-                      disabled={uploadingNewsImg}
                       className="hidden"
                     />
                   </label>
-                  <span className="text-[11px] text-slate-400">
-                    ou cola URL abaixo
-                  </span>
                 </div>
-                <input
-                  type="url"
-                  value={newNewsImg}
-                  onChange={(e) => setNewNewsImg(e.target.value)}
-                  placeholder="URL da imagem (opcional)"
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                />
               </div>
 
               <div className="flex items-center justify-between">
@@ -7425,43 +7754,50 @@ export const ManagementPage: React.FC = () => {
               {newsList.map((item) => (
                 <div
                   key={item.id}
-                  className="bg-white border border-slate-200 rounded-2xl p-4 flex items-start justify-between gap-4"
+                  className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                 >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800">
-                        {item.tag || 'Novidade'}
-                      </span>
-                      <span
-                        className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
-                          item.active
-                            ? 'bg-emerald-50 text-emerald-800'
-                            : 'bg-slate-100 text-slate-500'
-                        }`}
-                      >
-                        {item.active ? 'Ativa na Home' : 'Oculta'}
-                      </span>
+                  <div className="flex items-start gap-3">
+                    {item.image_url && (
+                      <img
+                        src={item.image_url}
+                        alt={item.title}
+                        className="w-16 h-16 rounded-xl object-cover bg-slate-100 shrink-0"
+                      />
+                    )}
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        {item.tag && (
+                          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                            {item.tag}
+                          </span>
+                        )}
+                        <span
+                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                            item.active
+                              ? 'bg-emerald-50 text-emerald-800'
+                              : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {item.active ? 'Ativa na Home' : 'Oculta'}
+                        </span>
+                      </div>
+                      <h3 className="font-display font-bold text-slate-900">{item.title}</h3>
+                      <p className="text-xs text-slate-600">{item.summary}</p>
                     </div>
-                    <h3 className="font-bold text-slate-900">{item.title}</h3>
-                    <p className="text-sm text-slate-600">{item.summary}</p>
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-1.5 self-end sm:self-center">
                     <button
                       type="button"
                       onClick={() => toggleNewsActive(item)}
-                      className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
-                      {item.active ? (
-                        <EyeOff className="w-4 h-4" />
-                      ) : (
-                        <Eye className="w-4 h-4" />
-                      )}
+                      {item.active ? 'Ocultar' : 'Ativar'}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleDeleteNews(item)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
+                      className="p-2 rounded-xl text-slate-400 hover:text-rose-600"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
