@@ -198,19 +198,19 @@ export const HomePage: React.FC = () => {
   return (
     <div>
       {/* Hero Section */}
-      <section className="bg-white border-b border-slate-200/80">
+      <section className="bg-white border-b border-zinc-200/80">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12 md:py-16 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
           <div className="lg:col-span-7 space-y-6">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-sky-50 border border-sky-200/80 text-sky-800 text-xs font-semibold">
-              <Layers className="w-3.5 h-3.5 text-sky-700" />
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-800 text-xs font-semibold">
+              <Layers className="w-3.5 h-3.5 text-emerald-700" />
               <span>Impressão 3D à medida · {BRAND_CONFIG.instagramHandle}</span>
             </div>
 
-            <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-slate-900 leading-[1.1]">
+            <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-zinc-900 leading-[1.1]">
               Ideias que ganham forma, peça a peça.
             </h1>
 
-            <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-2xl">
+            <p className="text-base sm:text-lg text-zinc-600 leading-relaxed max-w-2xl">
               Explora o nosso catálogo ou partilha a ideia que tens em mente com fotos e vídeos.
               Falamos contigo antes de imprimir para acertar cada detalhe e criar uma peça especial à tua medida.
             </p>
@@ -226,7 +226,7 @@ export const HomePage: React.FC = () => {
 
               <Link
                 to="/personalizados"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-sky-800 hover:bg-sky-900 text-white font-semibold text-sm transition"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-sm transition"
               >
                 <Sparkles className="w-4 h-4" />
                 <span>Pedir Peça Personalizada</span>
@@ -236,24 +236,24 @@ export const HomePage: React.FC = () => {
 
           {/* Instagram-style visual card stack */}
           <div className="lg:col-span-5">
-            <div className="bg-[#f4f6f8] border border-slate-200 rounded-2xl p-4 shadow-sm">
-              <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-200/80">
+            <div className="bg-[#f4f4f5] border border-zinc-200 rounded-2xl p-4 shadow-sm">
+              <div className="flex items-center justify-between pb-3 mb-3 border-b border-zinc-200/80">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-full bg-sky-800 text-white flex items-center justify-center font-display font-bold text-xs">
+                  <div className="w-9 h-9 rounded-full bg-emerald-700 text-white flex items-center justify-center font-display font-bold text-xs">
                     R3DP
                   </div>
                   <div>
-                    <div className="text-sm font-bold text-slate-900">
+                    <div className="text-sm font-bold text-zinc-900">
                       {BRAND_CONFIG.instagramHandle}
                     </div>
-                    <div className="text-xs text-slate-500">Últimas criações em 3D</div>
+                    <div className="text-xs text-zinc-500">Últimas criações em 3D</div>
                   </div>
                 </div>
                 <a
                   href={BRAND_CONFIG.instagramUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-xs font-semibold text-sky-800 hover:underline"
+                  className="text-xs font-semibold text-emerald-700 hover:underline"
                 >
                   Seguir no IG →
                 </a>
@@ -267,7 +267,7 @@ export const HomePage: React.FC = () => {
                         href={post.permalink}
                         target="_blank"
                         rel="noreferrer"
-                        className="group relative aspect-square rounded-xl overflow-hidden bg-slate-200 border border-slate-200/60"
+                        className="group relative aspect-square rounded-xl overflow-hidden bg-zinc-200 border border-zinc-200/60"
                       >
                         {post.imageUrl ? (
                           <img
@@ -276,12 +276,12 @@ export const HomePage: React.FC = () => {
                             className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                           />
                         ) : (
-                          <div className="w-full h-full flex items-center justify-center text-slate-400">
+                          <div className="w-full h-full flex items-center justify-center text-zinc-400">
                             <Camera className="w-6 h-6" />
                           </div>
                         )}
-                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/75 via-slate-950/35 to-transparent p-2.5">
-                          <span className="inline-block text-[10px] font-semibold uppercase tracking-wider text-sky-300">
+                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-zinc-950/75 via-zinc-950/35 to-transparent p-2.5">
+                          <span className="inline-block text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
                             {post.badge || 'INSTAGRAM'}
                           </span>
                           <p className="text-xs font-semibold text-white line-clamp-1">
@@ -294,7 +294,7 @@ export const HomePage: React.FC = () => {
                       <Link
                         key={item.id}
                         to={`/produtos?categoria=${encodeURIComponent(item.category)}`}
-                        className="group relative aspect-square rounded-xl overflow-hidden bg-slate-200 border border-slate-200/60"
+                        className="group relative aspect-square rounded-xl overflow-hidden bg-zinc-200 border border-zinc-200/60"
                       >
                         {item.image_url ? (
                           <img
@@ -303,12 +303,12 @@ export const HomePage: React.FC = () => {
                             className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                           />
                         ) : (
-                          <div className="w-full h-full flex items-center justify-center text-slate-400">
+                          <div className="w-full h-full flex items-center justify-center text-zinc-400">
                             <Camera className="w-6 h-6" />
                           </div>
                         )}
-                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/75 via-slate-950/35 to-transparent p-2.5">
-                          <span className="inline-block text-[10px] font-semibold uppercase tracking-wider text-sky-300">
+                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-zinc-950/75 via-zinc-950/35 to-transparent p-2.5">
+                          <span className="inline-block text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
                             {item.category}
                           </span>
                           <p className="text-xs font-semibold text-white line-clamp-1">
@@ -325,16 +325,16 @@ export const HomePage: React.FC = () => {
 
       {/* História da R3DP */}
       <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-12">
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <div className="bg-white border border-zinc-200 rounded-2xl p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2 max-w-3xl">
-            <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-800">
+            <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-700">
               <Compass className="w-4 h-4" />
               <span>A História da R3DP</span>
             </div>
-            <h2 className="font-display text-2xl font-bold text-slate-900">
+            <h2 className="font-display text-2xl font-bold text-zinc-900">
               Da engenharia e dos primeiros projetos até às tuas peças em 3D
             </h2>
-            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+            <p className="text-sm sm:text-base text-zinc-600 leading-relaxed">
               A Reis 3D Prints nasceu da engenharia mecânica e da vontade de dar forma a
               projetos próprios através da impressão 3D. Aos poucos, familiares e amigos
               começaram a pedir peças para eles — e com o passa-palavra, os pedidos foram
@@ -351,7 +351,7 @@ export const HomePage: React.FC = () => {
           <div className="shrink-0">
             <Link
               to="/contactos"
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-900 text-sm font-semibold transition"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-200 hover:bg-zinc-50 text-zinc-900 text-sm font-semibold transition"
             >
               <span>Como encomendar</span>
               <ArrowRight className="w-4 h-4" />
@@ -365,15 +365,15 @@ export const HomePage: React.FC = () => {
         <div className="space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
             <div>
-              <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-800">
+              <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-700">
                 <Newspaper className="w-4 h-4" />
                 <span>Notícias &amp; Bastidores</span>
               </div>
-              <h2 className="font-display text-2xl font-bold text-slate-900 mt-0.5">
+              <h2 className="font-display text-2xl font-bold text-zinc-900 mt-0.5">
                 O que anda a acontecer na R3DP
               </h2>
             </div>
-            <p className="text-xs sm:text-sm text-slate-500">
+            <p className="text-xs sm:text-sm text-zinc-500">
               Feiras, novidades de oficina e atualizações do projeto.
             </p>
           </div>
@@ -382,11 +382,11 @@ export const HomePage: React.FC = () => {
             {newsItems.map((item) => (
               <article
                 key={item.id}
-                className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col justify-between"
+                className="bg-white border border-zinc-200 rounded-2xl overflow-hidden flex flex-col justify-between"
               >
                 <div>
                   {item.image_url && (
-                    <div className="aspect-[16/9] bg-slate-100 overflow-hidden">
+                    <div className="aspect-[16/9] bg-zinc-100 overflow-hidden">
                       <img
                         src={item.image_url}
                         alt={item.title}
@@ -396,15 +396,15 @@ export const HomePage: React.FC = () => {
                   )}
                   <div className="p-6 space-y-2.5">
                     <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
-                      <span className="px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200/70">
+                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200/70">
                         {item.tag || 'Novidade'}
                       </span>
-                      <span className="text-slate-400">{formatNewsDate(item)}</span>
+                      <span className="text-zinc-400">{formatNewsDate(item)}</span>
                     </div>
-                    <h3 className="font-display text-lg font-bold text-slate-900 leading-snug">
+                    <h3 className="font-display text-lg font-bold text-zinc-900 leading-snug">
                       {item.title}
                     </h3>
-                    <p className="text-sm text-slate-600 leading-relaxed">
+                    <p className="text-sm text-zinc-600 leading-relaxed">
                       {item.summary}
                     </p>
                   </div>
@@ -417,19 +417,19 @@ export const HomePage: React.FC = () => {
 
       {/* Novos Produtos (faixa automática dos mais recentes) */}
       <section className="max-w-6xl mx-auto px-4 sm:px-6 pb-12">
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8">
+        <div className="bg-white border border-zinc-200 rounded-2xl p-6 sm:p-8">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
             <div>
-              <span className="text-xs font-bold uppercase tracking-wider text-sky-700">
+              <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
                 Novos Produtos
               </span>
-              <h2 className="font-display text-2xl font-bold text-slate-900">
+              <h2 className="font-display text-2xl font-bold text-zinc-900">
                 Adicionados recentemente ao site
               </h2>
             </div>
             <Link
               to="/produtos"
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 text-sm font-semibold transition"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-900 text-sm font-semibold transition"
             >
               <span>Abrir Catálogo Completo</span>
               <ArrowRight className="w-4 h-4" />
@@ -440,9 +440,9 @@ export const HomePage: React.FC = () => {
             {products.slice(0, 4).map((product) => (
               <div
                 key={product.id}
-                className="group border border-slate-200/90 rounded-2xl overflow-hidden bg-[#f4f6f8] flex flex-col"
+                className="group border border-zinc-200/90 rounded-2xl overflow-hidden bg-[#f4f4f5] flex flex-col"
               >
-                <div className="aspect-square bg-slate-200 overflow-hidden">
+                <div className="aspect-square bg-zinc-200 overflow-hidden">
                   {product.image_url ? (
                     <img
                       src={product.image_url}
@@ -450,7 +450,7 @@ export const HomePage: React.FC = () => {
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-slate-400">
+                    <div className="w-full h-full flex items-center justify-center text-zinc-400">
                       <Camera className="w-8 h-8" />
                     </div>
                   )}
@@ -458,17 +458,17 @@ export const HomePage: React.FC = () => {
                 <div className="p-4 flex-1 flex flex-col justify-between gap-3 bg-white">
                   <div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold text-sky-800 bg-sky-50 px-2.5 py-0.5 rounded-full">
+                      <span className="text-[11px] font-semibold text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded-full">
                         {product.category}
                       </span>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-sky-700 bg-sky-50/70 px-2 py-0.5 rounded-full">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50/80 px-2 py-0.5 rounded-full">
                         Novo
                       </span>
                     </div>
-                    <h3 className="font-bold text-slate-900 mt-2 text-base line-clamp-1">
+                    <h3 className="font-bold text-zinc-900 mt-2 text-base line-clamp-1">
                       {product.name}
                     </h3>
-                    <p className="text-xs text-slate-600 mt-1 line-clamp-2">
+                    <p className="text-xs text-zinc-600 mt-1 line-clamp-2">
                       {product.description || 'Peça produzida por encomenda.'}
                     </p>
                   </div>
