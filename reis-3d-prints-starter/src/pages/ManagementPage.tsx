@@ -241,6 +241,23 @@ const normalizeTiers = (raw?: SizeEstimateTier[] | null): SizeEstimateTier[] => 
   })
 }
 
+const getNextSequentialOrderCode = (existingOrders: ManagedOrder[]): string => {
+  let maxNumber = 0
+
+  for (const ord of existingOrders) {
+    const codeStr = String(ord.order_code || '').trim()
+    const match = codeStr.match(/^R3DP-(\d+)$/i)
+    if (match) {
+      const parsed = parseInt(match[1], 10)
+      if (!Number.isNaN(parsed) && parsed > maxNumber) {
+        maxNumber = parsed
+      }
+    }
+  }
+
+  return `R3DP-${String(maxNumber + 1).padStart(4, '0')}`
+}
+
 const DEMO_CUSTOMERS: CustomerItem[] = [
   {
     id: 'cust-1',
@@ -424,7 +441,7 @@ const getPeriodDateRange = (
       : new Date()
     const y = base.getFullYear()
     const m = base.getMonth()
-    const dayOfWeek = (base.getDay() + 6) % 7 // 0 = Seg, 6 = Dom
+    const dayOfWeek = (base.getDay() + 6) % 7
     const startDate = new Date(y, m, base.getDate() - dayOfWeek)
     const endDate = new Date(
       startDate.getFullYear(),
@@ -590,7 +607,9 @@ export const ManagementPage: React.FC = () => {
   const [finSubTab, setFinSubTab] = useState<FinancialSubTab>('overview')
   const [finPeriodMode, setFinPeriodMode] = useState<FinancialPeriodMode>('month')
   const [finReferenceDate, setFinReferenceDate] = useState<string>('2026-12-09')
-  const [finYear, setFinYear] = useState<number>(2026)
+  const [finYear, setFinYear] = useState<number>(() =>
+    Math.max(2026, new Date().getFullYear())
+  )
   const [finMonthIndex0, setFinMonthIndex0] = useState<number>(11)
   const [finQuarter, setFinQuarter] = useState<1 | 2 | 3 | 4>(4)
 
@@ -756,6 +775,15 @@ export const ManagementPage: React.FC = () => {
   const [savingNews, setSavingNews] = useState(false)
   const [uploadingNewsImg, setUploadingNewsImg] = useState(false)
 
+  const [editingNewsId, setEditingNewsId] = useState<string | null>(null)
+  const [editNewsTitle, setEditNewsTitle] = useState('')
+  const [editNewsTag, setEditNewsTag] = useState('Novidade')
+  const [editNewsSummary, setEditNewsSummary] = useState('')
+  const [editNewsImg, setEditNewsImg] = useState('')
+  const [editNewsActive, setEditNewsActive] = useState(true)
+  const [updatingNews, setUpdatingNews] = useState(false)
+  const [uploadingEditNewsImg, setUploadingEditNewsImg] = useState(false)
+
   const [showNewOrder, setShowNewOrder] = useState(false)
   const [selectedExistingCustomerId, setSelectedExistingCustomerId] = useState('')
   const [ordCustomer, setOrdCustomer] = useState('')
@@ -798,6 +826,7 @@ export const ManagementPage: React.FC = () => {
   const [editLinePrice, setEditLinePrice] = useState('0')
 
   const [calcPricePerKg, setCalcPricePerKg] = useState('16')
+  const [calcPriceManualEdited, setCalcPriceManualEdited] = useState(false)
   const [calcGrams, setCalcGrams] = useState('165')
   const [calcHours, setCalcHours] = useState('9')
   const [calcMinutes, setCalcMinutes] = useState('17')
@@ -811,6 +840,67 @@ export const ManagementPage: React.FC = () => {
     setToast(msg)
     setTimeout(() => setToast(null), 4000)
   }
+
+  const averageFilamentPriceInfo = useMemo(() => {
+    const prices: number[] = []
+
+    for (const pur of purchases) {
+      if (Array.isArray(pur.lines) && pur.lines.length > 0) {
+        for (const line of pur.lines) {
+          const looksLikeFilament =
+            Boolean(line.material) ||
+            /filamento|pla|petg|abs|tpu|asa|bobina/i.test(
+              `${line.label || ''} ${pur.description || ''}`
+            )
+          const spools = Number(line.spools || 0)
+          const price = Number(line.unitPrice || 0)
+          if (looksLikeFilament && spools > 0 && price > 0) {
+            for (let i = 0; i < spools; i++) {
+              prices.push(price)
+            }
+          }
+        }
+      } else if (
+        /filamento|pla|petg|abs|tpu|asa|bobina/i.test(pur.description || '') &&
+        Number(pur.amount || 0) > 0
+      ) {
+        const qtyMatch = String(pur.description || '').match(/(\d+)\s*x/i)
+        const qty = qtyMatch ? Math.max(1, parseInt(qtyMatch[1], 10)) : 1
+        const unit = Number(pur.amount) / qty
+        for (let i = 0; i < qty; i++) {
+          prices.push(unit)
+        }
+      }
+    }
+
+    if (prices.length === 0) {
+      return { avgPrice: 16, samplesCount: 0, hasPurchasesData: false }
+    }
+
+    const total = prices.reduce((acc, val) => acc + val, 0)
+    return {
+      avgPrice: Number((total / prices.length).toFixed(2)),
+      samplesCount: prices.length,
+      hasPurchasesData: true,
+    }
+  }, [purchases])
+
+  useEffect(() => {
+    if (!calcPriceManualEdited) {
+      setCalcPricePerKg(String(averageFilamentPriceInfo.avgPrice))
+    }
+  }, [averageFilamentPriceInfo.avgPrice, calcPriceManualEdited])
+
+  const financialYearOptions = useMemo(() => {
+    const currentYear = new Date().getFullYear()
+    const startYear = 2026
+    const endYear = Math.max(2030, currentYear + 2)
+    const list: number[] = []
+    for (let y = startYear; y <= endYear; y++) {
+      list.push(y)
+    }
+    return list
+  }, [])
 
   useEffect(() => {
     if (!purSupplier && suppliers.length > 0) {
@@ -1860,6 +1950,24 @@ export const ManagementPage: React.FC = () => {
     }
   }
 
+  const handleEditNewsImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setUploadingEditNewsImg(true)
+    try {
+      const url = await uploadImageToBucket(file, 'noticias')
+      if (url) {
+        setEditNewsImg(url)
+        showToast('Nova imagem da notícia carregada!')
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Erro ao carregar imagem')
+    } finally {
+      setUploadingEditNewsImg(false)
+      e.target.value = ''
+    }
+  }
+
   const handleAddNews = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newNewsTitle.trim() || !newNewsSummary.trim()) return
@@ -1914,6 +2022,65 @@ export const ManagementPage: React.FC = () => {
     }
   }
 
+  const startEditingNews = (item: NewsItem) => {
+    setEditingNewsId(item.id)
+    setEditNewsTitle(item.title || '')
+    setEditNewsTag(item.tag || 'Novidade')
+    setEditNewsSummary(item.summary || '')
+    setEditNewsImg(item.image_url || '')
+    setEditNewsActive(Boolean(item.active))
+  }
+
+  const cancelEditingNews = () => {
+    setEditingNewsId(null)
+    setEditNewsTitle('')
+    setEditNewsTag('Novidade')
+    setEditNewsSummary('')
+    setEditNewsImg('')
+    setEditNewsActive(true)
+  }
+
+  const handleSaveEditedNews = async (e: React.FormEvent, item: NewsItem) => {
+    e.preventDefault()
+    if (!editNewsTitle.trim() || !editNewsSummary.trim()) return
+
+    setUpdatingNews(true)
+    const updatedPayload = {
+      title: editNewsTitle.trim(),
+      tag: editNewsTag.trim() || 'Novidade',
+      summary: editNewsSummary.trim(),
+      image_url: editNewsImg.trim() || null,
+      active: editNewsActive,
+    }
+
+    try {
+      if (
+        isSupabaseConfigured &&
+        supabase &&
+        !item.id.startsWith('demo-news-') &&
+        !item.id.startsWith('local-news-')
+      ) {
+        const { error } = await supabase
+          .from('news')
+          .update(updatedPayload)
+          .eq('id', item.id)
+
+        if (error) {
+          showToast(`Erro ao atualizar notícia: ${error.message}`)
+          return
+        }
+      }
+
+      setNewsList((prev) =>
+        prev.map((n) => (n.id === item.id ? { ...n, ...updatedPayload } : n))
+      )
+      cancelEditingNews()
+      showToast('Notícia atualizada!')
+    } finally {
+      setUpdatingNews(false)
+    }
+  }
+
   const toggleNewsActive = async (item: NewsItem) => {
     const nextState = !item.active
     setNewsList((prev) =>
@@ -1932,6 +2099,7 @@ export const ManagementPage: React.FC = () => {
 
   const handleDeleteNews = async (item: NewsItem) => {
     setNewsList((prev) => prev.filter((n) => n.id !== item.id))
+    if (editingNewsId === item.id) cancelEditingNews()
     if (
       isSupabaseConfigured &&
       supabase &&
@@ -2028,7 +2196,7 @@ export const ManagementPage: React.FC = () => {
         ? numericTotal
         : 0
 
-    const code = `R3DP-${String(Math.floor(1000 + Math.random() * 9000))}`
+    const code = getNextSequentialOrderCode(orders)
     const newOrderPayload: Record<string, any> = {
       order_code: code,
       customer_name: ordCustomer.trim(),
@@ -2051,9 +2219,7 @@ export const ManagementPage: React.FC = () => {
 
     if (isSupabaseConfigured && supabase) {
       const insertPayload: Record<string, any> = { ...newOrderPayload }
-      if (isMissingColumnError({ message: 'items' }, 'items')) {
-        delete insertPayload.items
-      }
+      delete insertPayload.items
 
       let { data, error } = await supabase
         .from('orders')
@@ -3772,6 +3938,7 @@ export const ManagementPage: React.FC = () => {
                   {finPeriodMode === 'week' && (
                     <input
                       type="date"
+                      min="2026-01-01"
                       value={finReferenceDate}
                       onChange={(e) => {
                         if (e.target.value) setFinReferenceDate(e.target.value)
@@ -3803,7 +3970,7 @@ export const ManagementPage: React.FC = () => {
                         onChange={(e) => setFinYear(Number(e.target.value))}
                         className="px-2.5 py-1 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-white"
                       >
-                        {[2024, 2025, 2026, 2027, 2028].map((yr) => (
+                        {financialYearOptions.map((yr) => (
                           <option key={yr} value={yr}>
                             {yr}
                           </option>
@@ -3831,7 +3998,7 @@ export const ManagementPage: React.FC = () => {
                         onChange={(e) => setFinYear(Number(e.target.value))}
                         className="px-2.5 py-1 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-white"
                       >
-                        {[2024, 2025, 2026, 2027, 2028].map((yr) => (
+                        {financialYearOptions.map((yr) => (
                           <option key={yr} value={yr}>
                             {yr}
                           </option>
@@ -3846,7 +4013,7 @@ export const ManagementPage: React.FC = () => {
                       onChange={(e) => setFinYear(Number(e.target.value))}
                       className="px-2.5 py-1 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-white"
                     >
-                      {[2024, 2025, 2026, 2027, 2028].map((yr) => (
+                      {financialYearOptions.map((yr) => (
                         <option key={yr} value={yr}>
                           {yr}
                         </option>
@@ -3923,7 +4090,7 @@ export const ManagementPage: React.FC = () => {
                   <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                        Lucro (Faturado − Compras)
+                        Fluxo Caixa (Faturado − Compras)
                       </span>
                       <ShoppingCart className="w-4 h-4 text-slate-600" />
                     </div>
@@ -3961,7 +4128,7 @@ export const ManagementPage: React.FC = () => {
                   <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold uppercase tracking-wider text-amber-800">
-                        Lucro (Faturado − Custos Finalizados)
+                        Margem Peças (Faturado − Custos Peças)
                       </span>
                       <TrendingUp className="w-4 h-4 text-amber-700" />
                     </div>
@@ -4024,10 +4191,10 @@ export const ManagementPage: React.FC = () => {
                   </div>
                   <div className="bg-white border border-slate-200 rounded-2xl p-4">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      Custos Encomendas Finalizadas
+                      Custo Médio Filamento (Compras)
                     </div>
                     <div className="text-2xl font-display font-bold text-slate-900 mt-1">
-                      {metrics.ordersCosts.toFixed(2)} €
+                      {averageFilamentPriceInfo.avgPrice.toFixed(2)} €/kg
                     </div>
                   </div>
                 </div>
@@ -4088,7 +4255,7 @@ export const ManagementPage: React.FC = () => {
                                   {ord.customer_name}
                                 </div>
                                 <div className="text-xs text-slate-500 font-mono">
-                                  {ord.order_code || 'R3DP'}
+                                  {ord.order_code || 'R3DP-0001'}
                                 </div>
                               </td>
                               <td className="py-3 px-3 text-xs text-slate-700">
@@ -4207,22 +4374,25 @@ export const ManagementPage: React.FC = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="bg-white border border-slate-200 rounded-2xl p-4">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                      Compras a Fornecedores
+                      Compras a Fornecedores (Saída Real)
                     </div>
                     <div className="text-2xl font-display font-bold text-slate-900 mt-1">
                       {metrics.totalPurchases.toFixed(2)} €
                     </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      Inclui bobinas, peças e consumíveis comprados
+                    </div>
                   </div>
                   <div className="bg-white border border-slate-200 rounded-2xl p-4">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-amber-700">
-                      Custos Finalizados (Encomendas &amp; Feiras)
+                      Custos das Peças Finalizadas (Slicer)
                     </div>
                     <div className="text-2xl font-display font-bold text-slate-900 mt-1">
                       {metrics.totalEstimatedCosts.toFixed(2)} €
                     </div>
                     <div className="text-[11px] text-slate-500 mt-0.5">
-                      Encomendas finalizadas: {metrics.ordersCosts.toFixed(2)} € · Feiras:{' '}
-                      {metrics.fairCosts.toFixed(2)} €
+                      Encomendas: {metrics.ordersCosts.toFixed(2)} € · Feiras:{' '}
+                      {metrics.fairCosts.toFixed(2)} € (referência unitária, não soma às compras)
                     </div>
                   </div>
                   <div className="bg-white border border-slate-200 rounded-2xl p-4">
@@ -4275,7 +4445,7 @@ export const ManagementPage: React.FC = () => {
                             </td>
                             <td className="py-3 px-4">
                               <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-800">
-                                Custo Encomenda Finalizada
+                                Custo Peça (Ref. Slicer)
                               </span>
                             </td>
                             <td className="py-3 px-4 font-semibold text-slate-900">
@@ -4500,6 +4670,15 @@ export const ManagementPage: React.FC = () => {
                 onSubmit={handleCreateOrder}
                 className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4"
               >
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <span className="text-xs font-bold text-slate-700">
+                    Próximo código sequencial:{' '}
+                    <span className="font-mono text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md">
+                      {getNextSequentialOrderCode(orders)}
+                    </span>
+                  </span>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="sm:col-span-3">
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
@@ -4685,7 +4864,7 @@ export const ManagementPage: React.FC = () => {
 
                   <div>
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Custo Material (€)
+                      Custo Slicer (€)
                     </label>
                     <input
                       type="number"
@@ -4978,7 +5157,7 @@ export const ManagementPage: React.FC = () => {
                         </div>
                         <div>
                           <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                            Custo Material (€)
+                            Custo Slicer (€)
                           </label>
                           <input
                             type="number"
@@ -6087,17 +6266,17 @@ export const ManagementPage: React.FC = () => {
                             placeholder="Adicionar detalhes depois..."
                             className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
                           />
-                          <div className="flex justify-end gap-1.5">
+                          <div className="flex justify-end gap-1">
                             <button
                               type="button"
                               onClick={() => setEditingFairSaleId(null)}
-                              className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
+                              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs"
                             >
                               Cancelar
                             </button>
                             <button
                               type="submit"
-                              className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold"
+                              className="px-3 py-1 rounded-lg bg-slate-900 text-white text-xs font-semibold"
                             >
                               Guardar
                             </button>
@@ -6107,10 +6286,17 @@ export const ManagementPage: React.FC = () => {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
                             <div className="text-sm font-bold text-slate-900">
-                              {fs.fairTitle} · {fs.totalSold.toFixed(2)} €
+                              {fs.fairTitle}{' '}
+                              <span className="text-xs font-normal text-slate-500">
+                                ({fs.date})
+                              </span>
                             </div>
-                            <div className="text-xs text-slate-500">
-                              {fs.date} · Custos: {fs.fairCost.toFixed(2)} €
+                            <div className="text-xs text-slate-600">
+                              Vendido:{' '}
+                              <span className="font-bold text-emerald-700">
+                                {fs.totalSold.toFixed(2)} €
+                              </span>{' '}
+                              · Custo: {fs.fairCost.toFixed(2)} €
                               {fs.notes ? ` · ${fs.notes}` : ''}
                             </div>
                           </div>
@@ -6118,10 +6304,9 @@ export const ManagementPage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => startEditingFairSale(fs)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+                              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700"
                             >
-                              <Pencil className="w-3 h-3" />
-                              <span>Detalhes</span>
+                              Editar Detalhes
                             </button>
                             <button
                               type="button"
@@ -6141,7 +6326,7 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* CALCULADORA 3D */}
+        {/* CALCULADORA DE CUSTOS 3D */}
         {tab === 'calculator' && (
           <div className="space-y-6">
             <div>
@@ -6149,216 +6334,259 @@ export const ManagementPage: React.FC = () => {
                 Calculadora de Impressão 3D
               </h1>
               <p className="text-sm text-slate-500">
-                Preço quilo padrão: 16 € · Consumo padrão: 1000 W · Custo kWh padrão: 0,158 €
+                Cálculo direto do slicer (filamento + energia). O preço por kg usa automaticamente a média das compras registadas, podendo ser ajustado manualmente.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Preço quilo (€/kg)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={calcPricePerKg}
-                      onChange={(e) => setCalcPricePerKg(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                      1. Filamento e Peça (Slicer)
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCalcPricePerKg(String(averageFilamentPriceInfo.avgPrice))
+                        setCalcPriceManualEdited(false)
+                      }}
+                      className="text-[11px] font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 rounded-lg"
+                    >
+                      Usar média compras ({averageFilamentPriceInfo.avgPrice.toFixed(2)} €/kg)
+                    </button>
                   </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Gramas (g)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={calcGrams}
-                      onChange={(e) => setCalcGrams(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Horas
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={calcHours}
-                      onChange={(e) => setCalcHours(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Minutos
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={calcMinutes}
-                      onChange={(e) => setCalcMinutes(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Consumo máquina (W)
-                    </label>
-                    <input
-                      type="number"
-                      step="1"
-                      value={calcWatts}
-                      onChange={(e) => setCalcWatts(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Custo kWh (€)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.001"
-                      value={calcKwhCost}
-                      onChange={(e) => setCalcKwhCost(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Quantidade de peças
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={calcPiecesCount}
-                      onChange={(e) => setCalcPiecesCount(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Lucro (%)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={calcProfitPercent}
-                      onChange={(e) => setCalcProfitPercent(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Preço do Filamento (€ / kg)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={calcPricePerKg}
+                        onChange={(e) => {
+                          setCalcPricePerKg(e.target.value)
+                          setCalcPriceManualEdited(true)
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                      <span className="text-[11px] text-slate-400 mt-1 block">
+                        {averageFilamentPriceInfo.hasPurchasesData
+                          ? `Média de ${averageFilamentPriceInfo.samplesCount} bobina(s) nas compras: ${averageFilamentPriceInfo.avgPrice.toFixed(2)} €/kg`
+                          : 'Valor base 16.00 €/kg (atualiza com as compras)'}
+                      </span>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Gramas no Slicer (g)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        value={calcGrams}
+                        onChange={(e) => setCalcGrams(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div className="pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Preço de venda personalizado (lote) (€)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={calcCustomPrice}
-                      onChange={(e) => setCalcCustomPrice(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-                  <div className="p-3 rounded-xl bg-[#f8f9fb] border border-slate-200 text-xs space-y-1">
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Lucro real (%):</span>
-                      <span className="font-bold text-slate-900">
-                        {calcResult.customProfitPercent.toFixed(1)}%
-                      </span>
+                <div className="space-y-3 pt-3 border-t border-slate-100">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    2. Tempo de Impressão &amp; Energia
+                  </h2>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Horas
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={calcHours}
+                        onChange={(e) => setCalcHours(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Lucro líquido (€):</span>
-                      <span className="font-bold text-emerald-700">
-                        {calcResult.customProfitEuro.toFixed(2)} €
-                      </span>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Minutos
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="59"
+                        value={calcMinutes}
+                        onChange={(e) => setCalcMinutes(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Potência (W)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={calcWatts}
+                        onChange={(e) => setCalcWatts(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Custo kWh (€)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.001"
+                        min="0"
+                        value={calcKwhCost}
+                        onChange={(e) => setCalcKwhCost(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-3 pt-3 border-t border-slate-100">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    3. Quantidade na Mesa &amp; Margens
+                  </h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Peças na Mesa
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={calcPiecesCount}
+                        onChange={(e) => setCalcPiecesCount(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Margem Lucro (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="1"
+                        min="0"
+                        value={calcProfitPercent}
+                        onChange={(e) => setCalcProfitPercent(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Preço de Venda (€)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={calcCustomPrice}
+                        onChange={(e) => setCalcCustomPrice(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
                     </div>
                   </div>
                 </div>
               </div>
 
-              <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
-                <h2 className="font-display text-base font-bold text-slate-900">
-                  Resultados do Cálculo
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
+                <h2 className="font-display text-lg font-bold text-slate-900">
+                  Resumo de Custos &amp; Preço
                 </h2>
 
                 <div className="space-y-2.5 text-sm">
-                  <div className="flex justify-between py-1.5 border-b border-slate-100">
-                    <span className="text-slate-500">Tempo total:</span>
+                  <div className="flex justify-between py-2 border-b border-slate-100">
+                    <span className="text-slate-600">Tempo Total</span>
                     <span className="font-semibold text-slate-900">
-                      {calcResult.totalMinutes} min (
-                      {(calcResult.totalMinutes / 60).toFixed(2)} h)
+                      {calcResult.totalMinutes} min
                     </span>
                   </div>
-                  <div className="flex justify-between py-1.5 border-b border-slate-100">
-                    <span className="text-slate-500">Custo impressão:</span>
+                  <div className="flex justify-between py-2 border-b border-slate-100">
+                    <span className="text-slate-600">Custo de Filamento</span>
                     <span className="font-semibold text-slate-900">
                       {calcResult.printCost.toFixed(2)} €
                     </span>
                   </div>
-                  <div className="flex justify-between py-1.5 border-b border-slate-100">
-                    <span className="text-slate-500">Custo energia:</span>
+                  <div className="flex justify-between py-2 border-b border-slate-100">
+                    <span className="text-slate-600">Custo de Energia</span>
                     <span className="font-semibold text-slate-900">
                       {calcResult.energyCost.toFixed(2)} €
                     </span>
                   </div>
-                  <div className="flex justify-between py-2 border-b border-slate-200">
-                    <span className="font-bold text-slate-800">Custo total:</span>
-                    <span className="font-bold text-slate-900">
+                  <div className="flex justify-between py-2.5 border-b border-slate-200 text-base">
+                    <span className="font-bold text-slate-900">Custo Total</span>
+                    <span className="font-display font-bold text-slate-900">
                       {calcResult.totalCost.toFixed(2)} €
                     </span>
                   </div>
-                  <div className="flex justify-between py-2 bg-amber-50/70 px-3 rounded-xl">
-                    <span className="font-bold text-amber-950">
-                      Preço de venda ({calcProfitPercent || 0}%):
-                    </span>
-                    <span className="font-display text-lg font-bold text-amber-950">
-                      {calcResult.salePrice.toFixed(2)} €
-                    </span>
-                  </div>
-                  <div className="flex justify-between py-1.5 border-b border-slate-100">
-                    <span className="text-slate-500">
-                      Custo unitário ({calcPiecesCount || 1} un.):
+                  <div className="flex justify-between py-2 border-b border-slate-100">
+                    <span className="text-slate-600">
+                      Custo Unitário ({Math.max(1, Math.floor(Number(calcPiecesCount) || 1))}{' '}
+                      peças)
                     </span>
                     <span className="font-semibold text-slate-900">
-                      {calcResult.unitCost.toFixed(2)} €
-                    </span>
-                  </div>
-                  <div className="flex justify-between py-1.5 border-b border-slate-100">
-                    <span className="text-slate-500">
-                      Preço de venda unitário ({calcPiecesCount || 1} un.):
-                    </span>
-                    <span className="font-semibold text-slate-900">
-                      {calcResult.unitSalePrice.toFixed(2)} €
-                    </span>
-                  </div>
-                  <div className="flex justify-between py-1.5">
-                    <span className="text-slate-500">
-                      Preço de venda unitário (personalizado):
-                    </span>
-                    <span className="font-semibold text-slate-900">
-                      {calcResult.customUnitSalePrice.toFixed(2)} €
+                      {calcResult.unitCost.toFixed(2)} € / un
                     </span>
                   </div>
                 </div>
+
+                <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200/80 space-y-2">
+                  <div className="flex justify-between items-baseline">
+                    <span className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                      Preço Sugerido (+{calcProfitPercent || 0}%)
+                    </span>
+                    <span className="text-2xl font-display font-bold text-slate-900">
+                      {calcResult.salePrice.toFixed(2)} €
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-xs text-amber-900">
+                    <span>Preço Unitário Sugerido</span>
+                    <span className="font-bold">
+                      {calcResult.unitSalePrice.toFixed(2)} € / un
+                    </span>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 space-y-2">
+                  <div className="flex justify-between items-baseline">
+                    <span className="text-xs font-bold uppercase tracking-wider text-emerald-900">
+                      Simulação com Venda a {calcResult.customPrice.toFixed(2)} €
+                    </span>
+                    <span className="text-xl font-display font-bold text-emerald-800">
+                      {calcResult.customProfitPercent.toFixed(2)} %
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-xs text-emerald-900">
+                    <span>Lucro Líquido Estimado</span>
+                    <span className="font-bold">
+                      {calcResult.customProfitEuro.toFixed(2)} € (
+                      {calcResult.customUnitSalePrice.toFixed(2)} € / un)
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrdCost(calcResult.totalCost.toFixed(2))
+                    setOrdTotal(calcResult.customPrice.toFixed(2))
+                    setTab('orders')
+                    setShowNewOrder(true)
+                  }}
+                  className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+                >
+                  Usar estes valores numa Nova Encomenda →
+                </button>
               </div>
             </div>
           </div>
@@ -6367,40 +6595,39 @@ export const ManagementPage: React.FC = () => {
         {/* PRODUTOS */}
         {tab === 'products' && (
           <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <h1 className="font-display text-2xl font-bold text-slate-900">
-                  Produtos &amp; Catálogo
+                  Catálogo de Produtos
                 </h1>
                 <p className="text-sm text-slate-500">
-                  {products.length} produtos no catálogo · {filteredProducts.length} visíveis
-                  com os filtros atuais
+                  Gere os produtos exibidos no site público e as 3 escalas de tamanho (cm) + estimativa de custo.
                 </p>
               </div>
 
-              <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1 gap-1 self-start">
+              <div className="inline-flex rounded-2xl bg-white border border-slate-200 p-1 gap-1 self-start">
                 <button
                   type="button"
                   onClick={() => setProductsSubView('list')}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+                  className={`px-4 py-2 rounded-xl text-xs font-semibold transition ${
                     productsSubView === 'list'
                       ? 'bg-slate-900 text-white'
                       : 'text-slate-600 hover:bg-slate-100'
                   }`}
                 >
-                  Lista de Produtos ({products.length})
+                  Catálogo ({products.length})
                 </button>
                 <button
                   type="button"
                   onClick={() => setProductsSubView('create')}
-                  className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold transition ${
                     productsSubView === 'create'
                       ? 'bg-amber-500 text-slate-950'
-                      : 'text-slate-600 hover:bg-slate-100'
+                      : 'text-slate-700 hover:bg-slate-100'
                   }`}
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Novo Produto</span>
+                  <span>Adicionar Produto</span>
                 </button>
               </div>
             </div>
@@ -6408,28 +6635,28 @@ export const ManagementPage: React.FC = () => {
             {productsSubView === 'create' && (
               <form
                 onSubmit={handleAddProduct}
-                className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5"
+                className="bg-white border border-slate-200 rounded-2xl p-5 space-y-5"
               >
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <div>
                     <h2 className="font-display text-base font-bold text-slate-900">
-                      Criar Novo Produto
+                      Novo Produto no Catálogo
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Preenche os campos do produto, carrega imagem, define cores e estimativas por tamanho.
+                      Preenche os dados e os 3 tamanhos de referência (cm) com custo estimado.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setProductsSubView('list')}
-                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                    className="text-xs font-semibold text-slate-500 hover:text-slate-800"
                   >
-                    ← Voltar à Lista
+                    ← Voltar à lista
                   </button>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  <div className="sm:col-span-2">
+                  <div className="lg:col-span-2">
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                       Nome do Produto *
                     </label>
@@ -6438,7 +6665,7 @@ export const ManagementPage: React.FC = () => {
                       required
                       value={newProdName}
                       onChange={(e) => setNewProdName(e.target.value)}
-                      placeholder="Ex: Vaso Geométrico Ondulado"
+                      placeholder="Ex: Vaso Geométrico Espiral"
                       className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                     />
                   </div>
@@ -6447,14 +6674,14 @@ export const ManagementPage: React.FC = () => {
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                       Categoria *
                     </label>
-                    {creatingNewCat ? (
+                    {categoryOptions.length === 0 || creatingNewCat ? (
                       <div className="flex gap-1.5">
                         <input
                           type="text"
                           required
                           value={newCatInput}
                           onChange={(e) => setNewCatInput(e.target.value)}
-                          placeholder="Nome da categoria..."
+                          placeholder="Escrever categoria..."
                           className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
                         />
                         {categoryOptions.length > 0 && (
@@ -6462,35 +6689,37 @@ export const ManagementPage: React.FC = () => {
                             type="button"
                             onClick={() => {
                               setCreatingNewCat(false)
-                              if (!newProdCat && categoryOptions[0]) {
-                                setNewProdCat(categoryOptions[0])
-                              }
+                              setNewProdCat(categoryOptions[0])
                             }}
-                            className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 shrink-0"
+                            className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
                           >
-                            Existente
+                            Lista
                           </button>
                         )}
                       </div>
                     ) : (
                       <select
-                        value={newProdCat || NEW_OPTION_VALUE}
+                        value={newProdCat}
                         onChange={(e) => {
-                          if (e.target.value === NEW_OPTION_VALUE) {
+                          const val = e.target.value
+                          if (val === NEW_OPTION_VALUE) {
                             setCreatingNewCat(true)
                             setNewCatInput('')
                           } else {
-                            setNewProdCat(e.target.value)
+                            setNewProdCat(val)
+                            setNewProdSubcat('')
                           }
                         }}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
                       >
-                        {categoryOptions.map((c) => (
-                          <option key={c} value={c}>
-                            {c}
+                        {categoryOptions.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
                           </option>
                         ))}
-                        <option value={NEW_OPTION_VALUE}>+ Criar nova categoria...</option>
+                        <option value={NEW_OPTION_VALUE}>
+                          + Criar nova categoria...
+                        </option>
                       </select>
                     )}
                   </div>
@@ -6505,34 +6734,38 @@ export const ManagementPage: React.FC = () => {
                           type="text"
                           value={newSubcatInput}
                           onChange={(e) => setNewSubcatInput(e.target.value)}
-                          placeholder="Ex: Suportes, Casa..."
+                          placeholder="Nova subcategoria..."
                           className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
                         />
                         <button
                           type="button"
-                          onClick={() => setCreatingNewSubcat(false)}
-                          className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 shrink-0"
+                          onClick={() => {
+                            setCreatingNewSubcat(false)
+                            setNewSubcatInput('')
+                          }}
+                          className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
                         >
                           Lista
                         </button>
                       </div>
                     ) : (
                       <select
-                        value={newProdSubcat || ''}
+                        value={newProdSubcat}
                         onChange={(e) => {
-                          if (e.target.value === NEW_OPTION_VALUE) {
+                          const val = e.target.value
+                          if (val === NEW_OPTION_VALUE) {
                             setCreatingNewSubcat(true)
                             setNewSubcatInput('')
                           } else {
-                            setNewProdSubcat(e.target.value)
+                            setNewProdSubcat(val)
                           }
                         }}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
                       >
                         <option value="">Sem subcategoria</option>
-                        {newSubcatOptions.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
+                        {newSubcatOptions.map((sub) => (
+                          <option key={sub} value={sub}>
+                            {sub}
                           </option>
                         ))}
                         <option value={NEW_OPTION_VALUE}>
@@ -6544,35 +6777,34 @@ export const ManagementPage: React.FC = () => {
 
                   <div>
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Material Principal
+                      Material
                     </label>
                     <select
                       value={newProdMaterial}
                       onChange={(e) => setNewProdMaterial(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
                     >
-                      {materialsList.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
+                      {materialsList.map((mat) => (
+                        <option key={mat} value={mat}>
+                          {mat}
                         </option>
                       ))}
                     </select>
                   </div>
 
-                  <div className="sm:col-span-2 lg:col-span-3">
+                  <div className="lg:col-span-3">
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Imagem do Produto (Carregar ficheiro ou URL)
+                      Foto do Produto (carregar ficheiro ou colar URL)
                     </label>
                     <div className="flex flex-col sm:flex-row gap-2">
                       <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
                         <Upload className="w-3.5 h-3.5" />
-                        <span>
-                          {uploadingNewImg ? 'A carregar...' : 'Carregar Imagem'}
-                        </span>
+                        <span>{uploadingNewImg ? 'A carregar...' : 'Carregar Foto'}</span>
                         <input
                           type="file"
                           accept="image/*"
                           onChange={handleNewProductImageUpload}
+                          disabled={uploadingNewImg}
                           className="hidden"
                         />
                       </label>
@@ -6580,67 +6812,67 @@ export const ManagementPage: React.FC = () => {
                         type="url"
                         value={newProdImg}
                         onChange={(e) => setNewProdImg(e.target.value)}
-                        placeholder="https://... (ou usa Carregar Imagem)"
-                        className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                        placeholder="https://... (preenchido automaticamente ao carregar)"
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                       />
                     </div>
-                  </div>
-
-                  <div className="sm:col-span-2 lg:col-span-4 space-y-2">
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      Cores Disponíveis (seleciona várias ou adiciona extra)
-                    </label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {colorsList.map((col) => {
-                        const activeCol = newProdSelectedColors.includes(col)
-                        return (
-                          <button
-                            key={col}
-                            type="button"
-                            onClick={() =>
-                              setNewProdSelectedColors((prev) =>
-                                prev.includes(col)
-                                  ? prev.filter((x) => x !== col)
-                                  : [...prev, col]
-                              )
-                            }
-                            className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition ${
-                              activeCol
-                                ? 'bg-slate-900 text-white border-slate-900'
-                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                            }`}
-                          >
-                            {col}
-                          </button>
-                        )
-                      })}
-                    </div>
-                    <input
-                      type="text"
-                      value={newProdExtraColors}
-                      onChange={(e) => setNewProdExtraColors(e.target.value)}
-                      placeholder="Outras cores separadas por vírgula (ex: Cobre, Prateado)..."
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2 lg:col-span-4">
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Descrição
-                    </label>
-                    <input
-                      type="text"
-                      value={newProdDesc}
-                      onChange={(e) => setNewProdDesc(e.target.value)}
-                      placeholder="Detalhes da peça, dimensões, utilidade..."
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
                   </div>
                 </div>
 
                 {renderSizeTiersEditor(newProdSizeTiers, setNewProdSizeTiers)}
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                    Cores Disponíveis (seleciona uma ou mais)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {colorsList.map((color) => {
+                      const active = newProdSelectedColors.includes(color)
+                      return (
+                        <button
+                          key={color}
+                          type="button"
+                          onClick={() =>
+                            setNewProdSelectedColors((prev) =>
+                              prev.includes(color)
+                                ? prev.filter((c) => c !== color)
+                                : [...prev, color]
+                            )
+                          }
+                          className={`px-3 py-1 rounded-full text-xs font-semibold border transition ${
+                            active
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {active ? `✓ ${color}` : color}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <input
+                    type="text"
+                    value={newProdExtraColors}
+                    onChange={(e) => setNewProdExtraColors(e.target.value)}
+                    placeholder="Outras cores personalizadas (opcional, separadas por vírgula)"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Descrição
+                  </label>
+                  <input
+                    type="text"
+                    value={newProdDesc}
+                    onChange={(e) => setNewProdDesc(e.target.value)}
+                    placeholder="Medidas, acabamento e notas do produto..."
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-4">
                   <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
@@ -6654,14 +6886,14 @@ export const ManagementPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setProductsSubView('list')}
-                      className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
+                      className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
                     >
                       Cancelar
                     </button>
                     <button
                       type="submit"
                       disabled={savingProd || uploadingNewImg}
-                      className="px-6 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-semibold disabled:opacity-50"
+                      className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-semibold disabled:opacity-50"
                     >
                       {savingProd ? 'A guardar...' : 'Guardar Produto'}
                     </button>
@@ -6670,427 +6902,454 @@ export const ManagementPage: React.FC = () => {
               </form>
             )}
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">
-                    Categoria:
-                  </span>
-                  {prodFilterCategories.map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => {
-                        setProdFilterCat(cat)
+            {productsSubView === 'list' && (
+              <>
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Filtrar Categoria
+                    </label>
+                    <select
+                      value={prodFilterCat}
+                      onChange={(e) => {
+                        setProdFilterCat(e.target.value)
                         setProdFilterSubcat('Todas')
                       }}
-                      className={`px-3 py-1 rounded-xl text-xs font-semibold transition ${
-                        prodFilterCat === cat
-                          ? 'bg-slate-900 text-white'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      }`}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
                     >
-                      {cat}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {prodFilterSubcategories.length > 1 && (
-                    <select
-                      value={prodFilterSubcat}
-                      onChange={(e) => setProdFilterSubcat(e.target.value)}
-                      className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
-                    >
-                      {prodFilterSubcategories.map((sub) => (
-                        <option key={sub} value={sub}>
-                          {sub === 'Todas' ? 'Subcategoria: Todas' : sub}
+                      {prodFilterCategories.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
                         </option>
                       ))}
                     </select>
-                  )}
+                  </div>
 
-                  <select
-                    value={prodFilterStatus}
-                    onChange={(e) =>
-                      setProdFilterStatus(
-                        e.target.value as 'Todos' | 'Ativos' | 'Ocultos'
-                      )
-                    }
-                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
-                  >
-                    <option value="Todos">Estado: Todos</option>
-                    <option value="Ativos">Visíveis no site</option>
-                    <option value="Ocultos">Ocultos</option>
-                  </select>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Filtrar Subcategoria
+                    </label>
+                    <select
+                      value={prodFilterSubcat}
+                      onChange={(e) => setProdFilterSubcat(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
+                    >
+                      {prodFilterSubcategories.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                  <input
-                    type="text"
-                    value={prodFilterText}
-                    onChange={(e) => setProdFilterText(e.target.value)}
-                    placeholder="Filtrar por nome, cor, material..."
-                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs w-48"
-                  />
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Estado no Site
+                    </label>
+                    <select
+                      value={prodFilterStatus}
+                      onChange={(e) =>
+                        setProdFilterStatus(
+                          e.target.value as 'Todos' | 'Ativos' | 'Ocultos'
+                        )
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
+                    >
+                      <option value="Todos">Todos ({products.length})</option>
+                      <option value="Ativos">Visíveis no site</option>
+                      <option value="Ocultos">Ocultos</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Pesquisar no Catálogo
+                    </label>
+                    <input
+                      type="text"
+                      value={prodFilterText}
+                      onChange={(e) => setProdFilterText(e.target.value)}
+                      placeholder="Nome, cor ou material..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                    />
+                  </div>
                 </div>
-              </div>
-            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filteredProducts.map((prod) => {
-                const isEditing = editingProdId === prod.id
-                const activeFlag = isProductActive(prod)
-                const subcatLabel = getProductSubcat(prod)
-                const tiers = normalizeTiers(prod.size_estimates || savedSizeMap[prod.id])
+                {filteredProducts.length === 0 ? (
+                  <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">
+                    <p className="text-sm font-medium text-slate-600">
+                      Nenhum produto encontrado com os filtros atuais.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setProductsSubView('create')}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-semibold"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Adicionar Produto</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {filteredProducts.map((prod) => {
+                      const activeFlag = isProductActive(prod)
+                      const isEditing = editingProdId === prod.id
+                      const sub = getProductSubcat(prod)
+                      const tiers = normalizeTiers(
+                        prod.size_estimates || savedSizeMap[prod.id]
+                      )
 
-                return (
-                  <div
-                    key={prod.id}
-                    className={`bg-white border rounded-2xl p-4 flex flex-col justify-between gap-3 ${
-                      isEditing ? 'border-slate-900 ring-2 ring-slate-900/10' : 'border-slate-200'
-                    } ${!activeFlag ? 'opacity-75' : ''}`}
-                  >
-                    {isEditing ? (
-                      <form
-                        onSubmit={(e) => handleSaveEditedProduct(e, prod)}
-                        className="space-y-3"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold uppercase tracking-wider text-slate-900">
-                            Editar Produto
-                          </span>
-                          <button
-                            type="button"
-                            onClick={cancelEditingProduct}
-                            className="p-1 rounded-lg text-slate-400 hover:bg-slate-100"
+                      if (isEditing) {
+                        return (
+                          <form
+                            key={prod.id}
+                            onSubmit={(e) => handleSaveEditedProduct(e, prod)}
+                            className="md:col-span-2 lg:col-span-3 bg-white border-2 border-slate-900 rounded-2xl p-5 space-y-4"
                           >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-bold uppercase tracking-wider text-slate-900">
+                                A editar produto
+                              </span>
+                              <button
+                                type="button"
+                                onClick={cancelEditingProduct}
+                                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                            </div>
 
-                        <div>
-                          <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">
-                            Nome *
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={editProdName}
-                            onChange={(e) => setEditProdName(e.target.value)}
-                            className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold"
-                          />
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">
-                              Categoria
-                            </label>
-                            {editingCreatingNewCat ? (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                               <input
                                 type="text"
-                                value={editNewCatInput}
-                                onChange={(e) => setEditNewCatInput(e.target.value)}
-                                placeholder="Nova categoria"
-                                className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                                required
+                                value={editProdName}
+                                onChange={(e) => setEditProdName(e.target.value)}
+                                placeholder="Nome do produto *"
+                                className="lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 text-sm"
                               />
-                            ) : (
+
+                              {editingCreatingNewCat ? (
+                                <div className="flex gap-1">
+                                  <input
+                                    type="text"
+                                    required
+                                    value={editNewCatInput}
+                                    onChange={(e) => setEditNewCatInput(e.target.value)}
+                                    placeholder="Nova categoria..."
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingCreatingNewCat(false)}
+                                    className="px-2 rounded-xl border border-slate-200 text-xs"
+                                  >
+                                    Lista
+                                  </button>
+                                </div>
+                              ) : (
+                                <select
+                                  value={editProdCat}
+                                  onChange={(e) => {
+                                    if (e.target.value === NEW_OPTION_VALUE) {
+                                      setEditingCreatingNewCat(true)
+                                      setEditNewCatInput('')
+                                    } else {
+                                      setEditProdCat(e.target.value)
+                                    }
+                                  }}
+                                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                                >
+                                  {Array.from(
+                                    new Set([editProdCat, ...categoryOptions].filter(Boolean))
+                                  ).map((cat) => (
+                                    <option key={cat} value={cat}>
+                                      {cat}
+                                    </option>
+                                  ))}
+                                  <option value={NEW_OPTION_VALUE}>
+                                    + Criar nova categoria...
+                                  </option>
+                                </select>
+                              )}
+
+                              {editingCreatingNewSubcat ? (
+                                <div className="flex gap-1">
+                                  <input
+                                    type="text"
+                                    value={editNewSubcatInput}
+                                    onChange={(e) =>
+                                      setEditNewSubcatInput(e.target.value)
+                                    }
+                                    placeholder="Nova subcategoria..."
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingCreatingNewSubcat(false)}
+                                    className="px-2 rounded-xl border border-slate-200 text-xs"
+                                  >
+                                    Lista
+                                  </button>
+                                </div>
+                              ) : (
+                                <select
+                                  value={editProdSubcat}
+                                  onChange={(e) => {
+                                    if (e.target.value === NEW_OPTION_VALUE) {
+                                      setEditingCreatingNewSubcat(true)
+                                      setEditNewSubcatInput('')
+                                    } else {
+                                      setEditProdSubcat(e.target.value)
+                                    }
+                                  }}
+                                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                                >
+                                  <option value="">Sem subcategoria</option>
+                                  {Array.from(
+                                    new Set(
+                                      [editProdSubcat, ...editSubcatOptions].filter(Boolean)
+                                    )
+                                  ).map((s) => (
+                                    <option key={s} value={s}>
+                                      {s}
+                                    </option>
+                                  ))}
+                                  <option value={NEW_OPTION_VALUE}>
+                                    + Criar nova subcategoria...
+                                  </option>
+                                </select>
+                              )}
+
                               <select
-                                value={editProdCat}
-                                onChange={(e) => {
-                                  if (e.target.value === NEW_OPTION_VALUE) {
-                                    setEditingCreatingNewCat(true)
-                                    setEditNewCatInput('')
-                                  } else {
-                                    setEditProdCat(e.target.value)
-                                  }
-                                }}
-                                className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
+                                value={editProdMaterial}
+                                onChange={(e) => setEditProdMaterial(e.target.value)}
+                                className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
                               >
                                 {Array.from(
-                                  new Set([...categoryOptions, editProdCat].filter(Boolean))
-                                ).map((c) => (
-                                  <option key={c} value={c}>
-                                    {c}
+                                  new Set(
+                                    [editProdMaterial, ...materialsList].filter(Boolean)
+                                  )
+                                ).map((mat) => (
+                                  <option key={mat} value={mat}>
+                                    {mat}
                                   </option>
                                 ))}
-                                <option value={NEW_OPTION_VALUE}>+ Nova categoria...</option>
                               </select>
-                            )}
-                          </div>
 
-                          <div>
-                            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">
-                              Subcategoria
-                            </label>
-                            {editingCreatingNewSubcat ? (
+                              <div className="lg:col-span-3 flex gap-1.5">
+                                <label className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
+                                  <Upload className="w-3.5 h-3.5" />
+                                  <span>{uploadingEditImg ? '...' : 'Foto'}</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    onChange={handleEditProductImageUpload}
+                                    disabled={uploadingEditImg}
+                                    className="hidden"
+                                  />
+                                </label>
+                                <input
+                                  type="url"
+                                  value={editProdImg}
+                                  onChange={(e) => setEditProdImg(e.target.value)}
+                                  placeholder="URL da foto..."
+                                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                                />
+                              </div>
+                            </div>
+
+                            {renderSizeTiersEditor(editProdSizeTiers, setEditProdSizeTiers)}
+
+                            <div>
+                              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                                Cores Disponíveis
+                              </div>
+                              <div className="flex flex-wrap gap-1.5 mb-2">
+                                {colorsList.map((color) => {
+                                  const active = editProdSelectedColors.includes(color)
+                                  return (
+                                    <button
+                                      key={color}
+                                      type="button"
+                                      onClick={() =>
+                                        setEditProdSelectedColors((prev) =>
+                                          prev.includes(color)
+                                            ? prev.filter((c) => c !== color)
+                                            : [...prev, color]
+                                        )
+                                      }
+                                      className={`px-3 py-1 rounded-full text-xs font-semibold border transition ${
+                                        active
+                                          ? 'bg-slate-900 text-white border-slate-900'
+                                          : 'bg-slate-50 text-slate-700 border-slate-200'
+                                      }`}
+                                    >
+                                      {active ? `✓ ${color}` : color}
+                                    </button>
+                                  )
+                                })}
+                              </div>
                               <input
                                 type="text"
-                                value={editNewSubcatInput}
-                                onChange={(e) => setEditNewSubcatInput(e.target.value)}
-                                placeholder="Nova subcategoria"
-                                className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                                value={editProdExtraColors}
+                                onChange={(e) => setEditProdExtraColors(e.target.value)}
+                                placeholder="Outras cores personalizadas..."
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
                               />
-                            ) : (
-                              <select
-                                value={editProdSubcat}
-                                onChange={(e) => {
-                                  if (e.target.value === NEW_OPTION_VALUE) {
-                                    setEditingCreatingNewSubcat(true)
-                                    setEditNewSubcatInput('')
-                                  } else {
-                                    setEditProdSubcat(e.target.value)
-                                  }
-                                }}
-                                className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
-                              >
-                                <option value="">Nenhuma</option>
-                                {editSubcatOptions.map((s) => (
-                                  <option key={s} value={s}>
-                                    {s}
-                                  </option>
-                                ))}
-                                <option value={NEW_OPTION_VALUE}>
-                                  + Nova subcategoria...
-                                </option>
-                              </select>
-                            )}
-                          </div>
-                        </div>
+                            </div>
 
-                        <div>
-                          <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">
-                            Material
-                          </label>
-                          <select
-                            value={editProdMaterial}
-                            onChange={(e) => setEditProdMaterial(e.target.value)}
-                            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
-                          >
-                            {Array.from(
-                              new Set([...materialsList, editProdMaterial].filter(Boolean))
-                            ).map((m) => (
-                              <option key={m} value={m}>
-                                {m}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div className="space-y-1.5">
-                          <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                            Cores
-                          </label>
-                          <div className="flex flex-wrap gap-1">
-                            {colorsList.map((col) => {
-                              const checked = editProdSelectedColors.includes(col)
-                              return (
-                                <button
-                                  key={col}
-                                  type="button"
-                                  onClick={() =>
-                                    setEditProdSelectedColors((prev) =>
-                                      prev.includes(col)
-                                        ? prev.filter((x) => x !== col)
-                                        : [...prev, col]
-                                    )
-                                  }
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                                    checked
-                                      ? 'bg-slate-900 text-white border-slate-900'
-                                      : 'bg-white text-slate-600 border-slate-200'
-                                  }`}
-                                >
-                                  {col}
-                                </button>
-                              )
-                            })}
-                          </div>
-                          <input
-                            type="text"
-                            value={editProdExtraColors}
-                            onChange={(e) => setEditProdExtraColors(e.target.value)}
-                            placeholder="Outras cores (separadas por vírgula)..."
-                            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">
-                            Imagem (Upload ou URL)
-                          </label>
-                          <div className="flex gap-1.5">
-                            <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 cursor-pointer shrink-0">
-                              <Upload className="w-3 h-3" />
-                              <span>{uploadingEditImg ? '...' : 'Foto'}</span>
-                              <input
-                                type="file"
-                                accept="image/*"
-                                onChange={handleEditProductImageUpload}
-                                className="hidden"
-                              />
-                            </label>
                             <input
-                              type="url"
-                              value={editProdImg}
-                              onChange={(e) => setEditProdImg(e.target.value)}
-                              placeholder="https://..."
-                              className="flex-1 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                              type="text"
+                              value={editProdDesc}
+                              onChange={(e) => setEditProdDesc(e.target.value)}
+                              placeholder="Descrição..."
+                              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
                             />
-                          </div>
-                        </div>
 
-                        <div>
-                          <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">
-                            Descrição
-                          </label>
-                          <textarea
-                            rows={2}
-                            value={editProdDesc}
-                            onChange={(e) => setEditProdDesc(e.target.value)}
-                            className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
-                          />
-                        </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={editProdActive}
+                                  onChange={(e) => setEditProdActive(e.target.checked)}
+                                />
+                                <span>Visível no site</span>
+                              </label>
 
-                        {renderSizeTiersEditor(editProdSizeTiers, setEditProdSizeTiers)}
-
-                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={editProdActive}
-                            onChange={(e) => setEditProdActive(e.target.checked)}
-                          />
-                          <span>Visível no site</span>
-                        </label>
-
-                        <div className="flex justify-end gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={cancelEditingProduct}
-                            className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold"
-                          >
-                            Cancelar
-                          </button>
-                          <button
-                            type="submit"
-                            disabled={savingEditProd || uploadingEditImg}
-                            className="px-4 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold disabled:opacity-50"
-                          >
-                            {savingEditProd ? 'A guardar...' : 'Guardar'}
-                          </button>
-                        </div>
-                      </form>
-                    ) : (
-                      <>
-                        <div className="space-y-2.5">
-                          {prod.image_url ? (
-                            <img
-                              src={prod.image_url}
-                              alt={prod.name}
-                              className="w-full h-36 object-cover rounded-xl bg-slate-100"
-                            />
-                          ) : (
-                            <div className="w-full h-36 rounded-xl bg-slate-100 flex items-center justify-center text-xs text-slate-400">
-                              Sem imagem
-                            </div>
-                          )}
-
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700">
-                              {prod.category}
-                            </span>
-                            {subcatLabel && (
-                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                                {subcatLabel}
-                              </span>
-                            )}
-                            <span
-                              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                                activeFlag
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-slate-200 text-slate-600'
-                              }`}
-                            >
-                              {activeFlag ? 'Visível' : 'Oculto'}
-                            </span>
-                          </div>
-
-                          <div className="font-display font-bold text-slate-900">
-                            {prod.name}
-                          </div>
-
-                          {prod.description && (
-                            <p className="text-xs text-slate-500 line-clamp-2">
-                              {prod.description}
-                            </p>
-                          )}
-
-                          {prod.materials_colors && (
-                            <div className="text-xs text-slate-600">
-                              {prod.materials_colors}
-                            </div>
-                          )}
-
-                          <div className="grid grid-cols-3 gap-1.5 pt-1">
-                            {tiers.map((t, idx) => (
-                              <div
-                                key={`${t.label}-${idx}`}
-                                className="px-2 py-1 rounded-lg bg-[#f8f9fb] border border-slate-200/80 text-[10px]"
-                              >
-                                <div className="font-bold text-slate-700">{t.label}</div>
-                                <div className="text-slate-500">
-                                  {t.sizeCm ? `${t.sizeCm} cm` : '—'} ·{' '}
-                                  <span className="font-semibold text-slate-800">
-                                    {Number(t.estimatedCost || 0).toFixed(2)} €
-                                  </span>
-                                </div>
+                              <div className="flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={cancelEditingProduct}
+                                  className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
+                                >
+                                  Cancelar
+                                </button>
+                                <button
+                                  type="submit"
+                                  disabled={savingEditProd || uploadingEditImg}
+                                  className="px-4 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+                                >
+                                  {savingEditProd ? 'A guardar...' : 'Guardar'}
+                                </button>
                               </div>
-                            ))}
-                          </div>
-                        </div>
+                            </div>
+                          </form>
+                        )
+                      }
 
-                        <div className="flex items-center justify-between pt-2 border-t border-slate-100 gap-1">
-                          <button
-                            type="button"
-                            onClick={() => toggleProductActive(prod)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            {activeFlag ? (
-                              <>
-                                <EyeOff className="w-3.5 h-3.5" />
-                                <span>Ocultar</span>
-                              </>
-                            ) : (
-                              <>
-                                <Eye className="w-3.5 h-3.5" />
-                                <span>Mostrar</span>
-                              </>
+                      return (
+                        <div
+                          key={prod.id}
+                          className={`bg-white border rounded-2xl p-4 flex flex-col justify-between gap-3 ${
+                            activeFlag
+                              ? 'border-slate-200'
+                              : 'border-slate-200/70 opacity-65'
+                          }`}
+                        >
+                          <div className="space-y-2">
+                            {prod.image_url && (
+                              <img
+                                src={prod.image_url}
+                                alt={prod.name}
+                                className="w-full h-36 object-cover rounded-xl border border-slate-100"
+                              />
                             )}
-                          </button>
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800">
+                                  {prod.category}
+                                </span>
+                                {sub && (
+                                  <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                                    {sub}
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                  activeFlag
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-slate-100 text-slate-500'
+                                }`}
+                              >
+                                {activeFlag ? 'Visível no site' : 'Oculto'}
+                              </span>
+                            </div>
 
-                          <div className="flex items-center gap-1">
+                            <h3 className="font-display font-bold text-slate-900">
+                              {prod.name}
+                            </h3>
+                            <p className="text-xs text-slate-600 line-clamp-2">
+                              {prod.description || 'Peça 3D personalizável.'}
+                            </p>
+                            {prod.materials_colors && (
+                              <p className="text-[11px] text-slate-500 font-medium">
+                                {prod.materials_colors}
+                              </p>
+                            )}
+
+                            <div className="grid grid-cols-3 gap-1.5 pt-1">
+                              {tiers.map((t) => (
+                                <div
+                                  key={t.label}
+                                  className="px-2 py-1.5 rounded-lg bg-[#f8f9fb] border border-slate-200/80 text-center"
+                                >
+                                  <div className="text-[10px] font-bold text-slate-500">
+                                    {t.label} · {t.sizeCm || '—'} cm
+                                  </div>
+                                  <div className="text-xs font-bold text-slate-900">
+                                    {Number(t.estimatedCost || 0).toFixed(2)} €
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-1 pt-2 border-t border-slate-100">
                             <button
                               type="button"
                               onClick={() => startEditingProduct(prod)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100"
                             >
-                              <Pencil className="w-3 h-3" />
+                              <Pencil className="w-3.5 h-3.5" />
                               <span>Editar</span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteProduct(prod)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => toggleProductActive(prod)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                              >
+                                {activeFlag ? (
+                                  <>
+                                    <EyeOff className="w-3.5 h-3.5" />
+                                    <span>Ocultar</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Eye className="w-3.5 h-3.5 text-emerald-700" />
+                                    <span>Mostrar</span>
+                                  </>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteProduct(prod)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
                           </div>
                         </div>
-                      </>
-                    )}
+                      )
+                    })}
                   </div>
-                )
-              })}
-            </div>
+                )}
+              </>
+            )}
           </div>
         )}
 
@@ -7102,7 +7361,7 @@ export const ManagementPage: React.FC = () => {
                 Materiais &amp; Cores
               </h1>
               <p className="text-sm text-slate-500">
-                Gere a lista de filamentos e cores disponíveis para os teus produtos e encomendas.
+                Configura os tipos de filamento e cores disponíveis no catálogo e nos pedidos.
               </p>
             </div>
 
@@ -7111,23 +7370,21 @@ export const ManagementPage: React.FC = () => {
                 <h2 className="font-display text-base font-bold text-slate-900">
                   Materiais ({materialsList.length})
                 </h2>
-
                 <form onSubmit={handleAddMaterialOption} className="flex gap-2">
                   <input
                     type="text"
                     value={newMaterialInput}
                     onChange={(e) => setNewMaterialInput(e.target.value)}
-                    placeholder="Ex: PLA Silk, ASA, PETG-CF..."
+                    placeholder="Ex: ASA, PLA Silk..."
                     className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                   />
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shrink-0"
+                    className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
                   >
-                    + Material
+                    + Adicionar
                   </button>
                 </form>
-
                 <div className="flex flex-wrap gap-2">
                   {materialsList.map((mat) => (
                     <span
@@ -7151,28 +7408,26 @@ export const ManagementPage: React.FC = () => {
                 <h2 className="font-display text-base font-bold text-slate-900">
                   Cores ({colorsList.length})
                 </h2>
-
                 <form onSubmit={handleAddColorOption} className="flex gap-2">
                   <input
                     type="text"
                     value={newColorInput}
                     onChange={(e) => setNewColorInput(e.target.value)}
-                    placeholder="Ex: Roxo, Laranja, Cobre..."
+                    placeholder="Ex: Laranja, Bronze..."
                     className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                   />
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-semibold shrink-0"
+                    className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-semibold"
                   >
-                    + Cor
+                    + Adicionar
                   </button>
                 </form>
-
                 <div className="flex flex-wrap gap-2">
                   {colorsList.map((col) => (
                     <span
                       key={col}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200/80 text-xs font-semibold text-amber-950"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50/80 border border-amber-200/80 text-xs font-semibold text-amber-950"
                     >
                       <span>{col}</span>
                       <button
@@ -7192,36 +7447,37 @@ export const ManagementPage: React.FC = () => {
 
         {/* FORNECEDORES */}
         {tab === 'suppliers' && (
-          <div className="space-y-5">
+          <div className="space-y-6">
             <div>
               <h1 className="font-display text-2xl font-bold text-slate-900">
                 Fornecedores
               </h1>
               <p className="text-sm text-slate-500">
-                {suppliers.length} fornecedores registados
+                Registo de fornecedores com contacto, email/website, localização e artigos fornecidos.
               </p>
             </div>
 
             <form
               onSubmit={handleAddSupplier}
-              className="bg-white border border-slate-200 rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
+              className="bg-white border border-slate-200 rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
             >
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Nome do Fornecedor *
+                  Fornecedor *
                 </label>
                 <input
                   type="text"
                   required
                   value={supName}
                   onChange={(e) => setSupName(e.target.value)}
-                  placeholder="Ex: Bambu Lab / Filamentos"
+                  placeholder="Ex: Bambu Lab EU"
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
+
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Telefone / Contacto
+                  Contacto / Telefone
                 </label>
                 <input
                   type="text"
@@ -7231,9 +7487,10 @@ export const ManagementPage: React.FC = () => {
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
+
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Email / Site
+                  Email / Website
                 </label>
                 <input
                   type="text"
@@ -7243,6 +7500,7 @@ export const ManagementPage: React.FC = () => {
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
+
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                   Localização
@@ -7251,23 +7509,25 @@ export const ManagementPage: React.FC = () => {
                   type="text"
                   value={supLocation}
                   onChange={(e) => setSupLocation(e.target.value)}
-                  placeholder="Ex: Porto / Envio nacional"
+                  placeholder="Ex: Porto / Online EU"
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
-              <div>
+
+              <div className="lg:col-span-2">
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Artigos Fornecidos (separados por vírgula)
+                  Artigos que Fornece (separados por vírgula)
                 </label>
                 <input
                   type="text"
                   value={supArticlesText}
                   onChange={(e) => setSupArticlesText(e.target.value)}
-                  placeholder="PLA, PLA Matte, PETG, Bicos..."
+                  placeholder="PLA, PLA+, PETG, Bicos 0.4mm, Placas PEI..."
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
-              <div>
+
+              <div className="lg:col-span-2">
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                   Notas
                 </label>
@@ -7275,176 +7535,182 @@ export const ManagementPage: React.FC = () => {
                   type="text"
                   value={supNotes}
                   onChange={(e) => setSupNotes(e.target.value)}
-                  placeholder="Prazos, portes, condições..."
+                  placeholder="Prazos de envio, portes grátis acima de..."
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
-              <div className="sm:col-span-2 lg:col-span-3 flex justify-end">
+
+              <div className="sm:col-span-2 lg:col-span-4 flex justify-end">
                 <button
                   type="submit"
                   className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold"
                 >
-                  Guardar Fornecedor
+                  + Guardar Fornecedor
                 </button>
               </div>
             </form>
 
-            {editingSupplierId && (
-              <div className="bg-white border-2 border-slate-900 rounded-2xl p-5 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="font-display text-base font-bold text-slate-900">
-                    Editar Fornecedor
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => setEditingSupplierId(null)}
-                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                {suppliers
-                  .filter((s) => s.id === editingSupplierId)
-                  .map((sup) => (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {suppliers.map((s) => {
+                const isEditing = editingSupplierId === s.id
+                if (isEditing) {
+                  return (
                     <form
-                      key={sup.id}
-                      onSubmit={(e) => handleSaveEditedSupplier(e, sup)}
-                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"
+                      key={s.id}
+                      onSubmit={(e) => handleSaveEditedSupplier(e, s)}
+                      className="md:col-span-2 lg:col-span-3 bg-white border-2 border-slate-900 rounded-2xl p-5 space-y-3"
                     >
-                      <input
-                        type="text"
-                        required
-                        value={editSupName}
-                        onChange={(e) => setEditSupName(e.target.value)}
-                        placeholder="Nome *"
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <input
-                        type="text"
-                        value={editSupContact}
-                        onChange={(e) => setEditSupContact(e.target.value)}
-                        placeholder="Telefone / Contacto"
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <input
-                        type="text"
-                        value={editSupEmailOrSite}
-                        onChange={(e) => setEditSupEmailOrSite(e.target.value)}
-                        placeholder="Email / Site"
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <input
-                        type="text"
-                        value={editSupLocation}
-                        onChange={(e) => setEditSupLocation(e.target.value)}
-                        placeholder="Localização"
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <input
-                        type="text"
-                        value={editSupArticlesText}
-                        onChange={(e) => setEditSupArticlesText(e.target.value)}
-                        placeholder="Artigos (vírgula)"
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <input
-                        type="text"
-                        value={editSupNotes}
-                        onChange={(e) => setEditSupNotes(e.target.value)}
-                        placeholder="Notas..."
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <div className="sm:col-span-2 lg:col-span-3 flex justify-end gap-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-900">
+                          Editar Fornecedor
+                        </span>
                         <button
                           type="button"
                           onClick={() => setEditingSupplierId(null)}
-                          className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
+                          className="p-1 rounded-lg text-slate-500 hover:bg-slate-100"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <input
+                          type="text"
+                          required
+                          value={editSupName}
+                          onChange={(e) => setEditSupName(e.target.value)}
+                          placeholder="Nome *"
+                          className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                        <input
+                          type="text"
+                          value={editSupContact}
+                          onChange={(e) => setEditSupContact(e.target.value)}
+                          placeholder="Contacto"
+                          className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                        <input
+                          type="text"
+                          value={editSupEmailOrSite}
+                          onChange={(e) => setEditSupEmailOrSite(e.target.value)}
+                          placeholder="Email / Website"
+                          className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                        <input
+                          type="text"
+                          value={editSupLocation}
+                          onChange={(e) => setEditSupLocation(e.target.value)}
+                          placeholder="Localização"
+                          className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                        <input
+                          type="text"
+                          value={editSupArticlesText}
+                          onChange={(e) => setEditSupArticlesText(e.target.value)}
+                          placeholder="Artigos (vírgula)"
+                          className="lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                        <input
+                          type="text"
+                          value={editSupNotes}
+                          onChange={(e) => setEditSupNotes(e.target.value)}
+                          placeholder="Notas"
+                          className="lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingSupplierId(null)}
+                          className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold"
                         >
                           Cancelar
                         </button>
                         <button
                           type="submit"
-                          className="px-5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+                          className="px-4 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold"
                         >
-                          Guardar Alterações
+                          Guardar
                         </button>
                       </div>
                     </form>
-                  ))}
-              </div>
-            )}
+                  )
+                }
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {suppliers.map((sup) => (
-                <div
-                  key={sup.id}
-                  className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5 flex flex-col justify-between"
-                >
-                  <div className="space-y-2">
-                    <div className="font-display font-bold text-slate-900">
-                      {sup.name}
-                    </div>
-                    <div className="text-xs text-slate-600 space-y-0.5">
-                      {sup.contact && <div>Contacto: {sup.contact}</div>}
-                      {sup.emailOrSite && <div>Site / Email: {sup.emailOrSite}</div>}
-                      {sup.location && <div>Local: {sup.location}</div>}
-                    </div>
-                    {sup.articles && sup.articles.length > 0 && (
-                      <div className="flex flex-wrap gap-1 pt-1">
-                        {sup.articles.map((art) => (
-                          <span
-                            key={art}
-                            className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700"
+                return (
+                  <div
+                    key={s.id}
+                    className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="font-display font-bold text-slate-900">{s.name}</h3>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => startEditingSupplier(s)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
                           >
-                            {art}
-                          </span>
-                        ))}
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSupplier(s)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
-                    )}
-                    {sup.notes && (
-                      <p className="text-xs text-slate-500 pt-1">{sup.notes}</p>
-                    )}
-                  </div>
 
-                  <div className="flex items-center justify-end gap-1 pt-2 border-t border-slate-100">
-                    <button
-                      type="button"
-                      onClick={() => startEditingSupplier(sup)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <Pencil className="w-3 h-3" />
-                      <span>Editar</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteSupplier(sup)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                      <div className="text-xs text-slate-600 space-y-0.5">
+                        {s.contact && <div>Tel: {s.contact}</div>}
+                        {s.emailOrSite && <div>Web/Email: {s.emailOrSite}</div>}
+                        {s.location && <div>Local: {s.location}</div>}
+                      </div>
+
+                      {s.articles && s.articles.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-1">
+                          {s.articles.map((art) => (
+                            <span
+                              key={art}
+                              className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200/70"
+                            >
+                              {art}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {s.notes && (
+                        <p className="text-xs text-slate-500 pt-1">{s.notes}</p>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
         )}
 
         {/* COMPRAS */}
         {tab === 'purchases' && (
-          <div className="space-y-5">
+          <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h1 className="font-display text-2xl font-bold text-slate-900">
-                  Compras a Fornecedores
+                  Compras &amp; Abastecimento
                 </h1>
                 <p className="text-sm text-slate-500">
-                  Total gasto em compras: {metrics.totalPurchases.toFixed(2)} €
+                  Total registado no período: {metrics.totalPurchases.toFixed(2)} € · Média filamento:{' '}
+                  <span className="font-semibold text-slate-800">
+                    {averageFilamentPriceInfo.avgPrice.toFixed(2)} €/kg
+                  </span>
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowNewPurchaseForm(!showNewPurchaseForm)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold self-start"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-semibold self-start"
               >
                 <Plus className="w-4 h-4" />
                 <span>{showNewPurchaseForm ? 'Fechar Formulário' : 'Nova Compra'}</span>
@@ -7474,15 +7740,15 @@ export const ManagementPage: React.FC = () => {
                     </select>
                   </div>
 
-                  <div className="lg:col-span-2">
+                  <div>
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Descrição da Compra *
+                      Descrição Geral (opcional se usar linhas)
                     </label>
                     <input
                       type="text"
                       value={purDesc}
                       onChange={(e) => setPurDesc(e.target.value)}
-                      placeholder="Ex: 6x Bobinas PLA Matte + 1x Bico 0.2mm"
+                      placeholder="Ex: Encomenda mensal de filamento"
                       className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
                     />
                   </div>
@@ -7496,7 +7762,7 @@ export const ManagementPage: React.FC = () => {
                       step="0.01"
                       value={purAmount}
                       onChange={(e) => setPurAmount(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm font-semibold"
                     />
                   </div>
 
@@ -7519,16 +7785,9 @@ export const ManagementPage: React.FC = () => {
 
                 <div className="pt-3 border-t border-slate-100 space-y-2.5">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    Linhas detalhadas (opcional: vários filamentos, cores ou quantidades)
+                    Detalhar bobinas / artigos (opcional — atualiza a média €/kg na calculadora)
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-6 gap-2">
-                    <input
-                      type="text"
-                      value={lineLabel}
-                      onChange={(e) => setLineLabel(e.target.value)}
-                      placeholder="Item (ex: Bobina PLA)"
-                      className="sm:col-span-2 px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
-                    />
                     <select
                       value={lineMaterial}
                       onChange={(e) => setLineMaterial(e.target.value)}
@@ -7551,30 +7810,35 @@ export const ManagementPage: React.FC = () => {
                         </option>
                       ))}
                     </select>
-                    <div className="flex gap-1">
-                      <input
-                        type="number"
-                        min="1"
-                        value={lineSpools}
-                        onChange={(e) => setLineSpools(e.target.value)}
-                        title="Quantidade"
-                        className="w-16 px-2 py-1.5 rounded-xl border border-slate-200 text-xs"
-                      />
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={lineUnitPrice}
-                        onChange={(e) => setLineUnitPrice(e.target.value)}
-                        title="Preço unitário (€)"
-                        className="flex-1 px-2 py-1.5 rounded-xl border border-slate-200 text-xs"
-                      />
-                    </div>
+                    <input
+                      type="text"
+                      value={lineLabel}
+                      onChange={(e) => setLineLabel(e.target.value)}
+                      placeholder="Etiqueta / nota"
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      value={lineSpools}
+                      onChange={(e) => setLineSpools(e.target.value)}
+                      placeholder="Bobinas"
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                    />
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={lineUnitPrice}
+                      onChange={(e) => setLineUnitPrice(e.target.value)}
+                      placeholder="€/bobina"
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                    />
                     <button
                       type="button"
                       onClick={handleAddPurchaseLine}
                       className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold"
                     >
-                      + Linha
+                      + Item
                     </button>
                   </div>
 
@@ -7586,8 +7850,7 @@ export const ManagementPage: React.FC = () => {
                           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-medium"
                         >
                           <span>
-                            {l.spools}x {l.label} ({l.material} · {l.color}) —{' '}
-                            {(l.spools * l.unitPrice).toFixed(2)} €
+                            {l.spools}x {l.label} ({(l.spools * l.unitPrice).toFixed(2)} €)
                           </span>
                           <button
                             type="button"
@@ -7607,7 +7870,7 @@ export const ManagementPage: React.FC = () => {
                 <div className="flex justify-end">
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-sm font-semibold"
+                    className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold"
                   >
                     Registar Compra
                   </button>
@@ -7629,50 +7892,83 @@ export const ManagementPage: React.FC = () => {
                     <X className="w-4 h-4" />
                   </button>
                 </div>
+
                 {purchases
                   .filter((p) => p.id === editingPurchaseId)
                   .map((pur) => (
                     <form
                       key={pur.id}
                       onSubmit={(e) => handleSaveEditedPurchase(e, pur)}
-                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3"
+                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
                     >
-                      <input
-                        type="text"
-                        value={editPurSupplier}
-                        onChange={(e) => setEditPurSupplier(e.target.value)}
-                        placeholder="Fornecedor"
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <input
-                        type="text"
-                        required
-                        value={editPurDesc}
-                        onChange={(e) => setEditPurDesc(e.target.value)}
-                        placeholder="Descrição *"
-                        className="lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={editPurAmount}
-                        onChange={(e) => setEditPurAmount(e.target.value)}
-                        placeholder="Valor (€)"
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <select
-                        value={editPurStatus}
-                        onChange={(e) =>
-                          setEditPurStatus(
-                            e.target.value as 'Pendente' | 'Concluída'
-                          )
-                        }
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                      >
-                        <option value="Pendente">Pendente</option>
-                        <option value="Concluída">Concluída</option>
-                      </select>
-                      <div className="sm:col-span-2 lg:col-span-5 flex justify-end gap-2">
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                          Fornecedor
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={editPurSupplier}
+                          onChange={(e) => setEditPurSupplier(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+
+                      <div className="lg:col-span-2">
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                          Descrição *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={editPurDesc}
+                          onChange={(e) => setEditPurDesc(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                          Valor (€)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editPurAmount}
+                          onChange={(e) => setEditPurAmount(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                          Estado
+                        </label>
+                        <select
+                          value={editPurStatus}
+                          onChange={(e) =>
+                            setEditPurStatus(e.target.value as 'Pendente' | 'Concluída')
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                        >
+                          <option value="Pendente">Pendente</option>
+                          <option value="Concluída">Concluída</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                          Data
+                        </label>
+                        <input
+                          type="date"
+                          value={editPurDate}
+                          onChange={(e) => setEditPurDate(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2 lg:col-span-4 flex justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => setEditingPurchaseId(null)}
@@ -7693,12 +7989,12 @@ export const ManagementPage: React.FC = () => {
             )}
 
             <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[760px]">
+              <table className="w-full text-left border-collapse min-w-[780px]">
                 <thead>
                   <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                     <th className="py-3.5 px-4">Data</th>
                     <th className="py-3.5 px-4">Fornecedor</th>
-                    <th className="py-3.5 px-4">Descrição</th>
+                    <th className="py-3.5 px-4">Descrição &amp; Itens</th>
                     <th className="py-3.5 px-4">Estado</th>
                     <th className="py-3.5 px-4 text-right">Valor</th>
                     <th className="py-3.5 px-4 text-right">Ações</th>
@@ -7713,34 +8009,78 @@ export const ManagementPage: React.FC = () => {
                       <td className="py-3.5 px-4 font-semibold text-slate-900">
                         {p.supplierName}
                       </td>
-                      <td className="py-3.5 px-4 text-slate-700">{p.description}</td>
+                      <td className="py-3.5 px-4 text-slate-700 space-y-1">
+                        <div>{p.description}</div>
+                        {p.lines && p.lines.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {p.lines.map((l) => (
+                              <span
+                                key={l.id}
+                                className="text-[10px] font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-600"
+                              >
+                                {l.spools}x {l.label} ({l.unitPrice.toFixed(2)} €)
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </td>
                       <td className="py-3.5 px-4">
-                        <span
-                          className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const nextStatus =
+                              p.status === 'Concluída' ? 'Pendente' : 'Concluída'
+                            if (
+                              isSupabaseConfigured &&
+                              supabase &&
+                              !p.id.startsWith('pur-')
+                            ) {
+                              const { error } = await supabase
+                                .from('purchases')
+                                .update({ status: nextStatus })
+                                .eq('id', p.id)
+                              if (error) {
+                                showToast(`Erro ao atualizar estado: ${error.message}`)
+                                return
+                              }
+                            }
+                            setPurchases((prev) =>
+                              prev.map((item) =>
+                                item.id === p.id
+                                  ? {
+                                      ...item,
+                                      status: nextStatus,
+                                    }
+                                  : item
+                              )
+                            )
+                          }}
+                          className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
                             p.status === 'Concluída'
                               ? 'bg-emerald-50 text-emerald-700'
                               : 'bg-amber-50 text-amber-800'
                           }`}
                         >
                           {p.status}
-                        </span>
+                        </button>
                       </td>
-                      <td className="py-3.5 px-4 text-right font-bold text-slate-900">
+                      <td className="py-3.5 px-4 text-right font-semibold text-slate-900">
                         {p.amount.toFixed(2)} €
                       </td>
                       <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-1">
                         <button
                           type="button"
                           onClick={() => startEditingPurchase(p)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                         >
-                          <Pencil className="w-3 h-3" />
+                          <Pencil className="w-3.5 h-3.5" />
                           <span>Editar</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => handleDeletePurchase(p)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
+                          title="Eliminar compra"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -7758,159 +8098,301 @@ export const ManagementPage: React.FC = () => {
           <div className="space-y-6">
             <div>
               <h1 className="font-display text-2xl font-bold text-slate-900">
-                Notícias &amp; Novidades (Página Inicial)
+                Notícias &amp; Destaque na Página Inicial
               </h1>
               <p className="text-sm text-slate-500">
-                Publica destaques e novidades que aparecem na página inicial do site.
+                Publica e edita novidades, novos filamentos e atualizações exibidas na secção inicial do website.
               </p>
             </div>
 
             <form
               onSubmit={handleAddNews}
-              className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4"
+              className="bg-white border border-slate-200 rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
             >
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Título *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newNewsTitle}
-                    onChange={(e) => setNewNewsTitle(e.target.value)}
-                    placeholder="Ex: Encomendas de Natal abertas!"
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
+              <div className="lg:col-span-2">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Título da Notícia *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newNewsTitle}
+                  onChange={(e) => setNewNewsTitle(e.target.value)}
+                  placeholder="Ex: Novos filamentos PLA Silk disponíveis"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Etiqueta
-                  </label>
-                  <input
-                    type="text"
-                    value={newNewsTag}
-                    onChange={(e) => setNewNewsTag(e.target.value)}
-                    placeholder="Novidade / Campanha / Feira"
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Etiqueta
+                </label>
+                <input
+                  type="text"
+                  value={newNewsTag}
+                  onChange={(e) => setNewNewsTag(e.target.value)}
+                  placeholder="Novidade / Evento / Promo"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
 
-                <div className="sm:col-span-3">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Resumo / Texto *
-                  </label>
-                  <textarea
-                    rows={3}
-                    required
-                    value={newNewsSummary}
-                    onChange={(e) => setNewNewsSummary(e.target.value)}
-                    placeholder="Escreve a novidade para mostrar na página inicial..."
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div className="sm:col-span-3">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Imagem (Carregar ficheiro ou URL)
-                  </label>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>
-                        {uploadingNewsImg ? 'A carregar...' : 'Carregar Imagem'}
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handleNewNewsImageUpload}
-                        className="hidden"
-                      />
-                    </label>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Imagem (opcional)
+                </label>
+                <div className="flex gap-1.5">
+                  <label className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{uploadingNewsImg ? '...' : 'Foto'}</span>
                     <input
-                      type="url"
-                      value={newNewsImg}
-                      onChange={(e) => setNewNewsImg(e.target.value)}
-                      placeholder="https://... (opcional)"
-                      className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                      type="file"
+                      accept="image/*"
+                      onChange={handleNewNewsImageUpload}
+                      disabled={uploadingNewsImg}
+                      className="hidden"
                     />
-                  </div>
+                  </label>
+                  <input
+                    type="url"
+                    value={newNewsImg}
+                    onChange={(e) => setNewNewsImg(e.target.value)}
+                    placeholder="https://..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
                 </div>
               </div>
 
-              <div className="flex items-center justify-between pt-2">
+              <div className="sm:col-span-2 lg:col-span-4">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Resumo *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newNewsSummary}
+                  onChange={(e) => setNewNewsSummary(e.target.value)}
+                  placeholder="Texto curto que aparece no cartão da Página Inicial..."
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-4">
                 <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={newNewsActive}
                     onChange={(e) => setNewNewsActive(e.target.checked)}
                   />
-                  <span>Publicar imediatamente na Home</span>
+                  <span>Mostrar imediatamente na Página Inicial</span>
                 </label>
 
                 <button
                   type="submit"
                   disabled={savingNews || uploadingNewsImg}
-                  className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-semibold disabled:opacity-50"
+                  className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold disabled:opacity-50"
                 >
-                  {savingNews ? 'A publicar...' : 'Publicar Notícia'}
+                  {savingNews ? 'A publicar...' : '+ Publicar Notícia'}
                 </button>
               </div>
             </form>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {newsList.map((item) => (
-                <div
-                  key={item.id}
-                  className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col justify-between gap-3"
-                >
-                  <div className="space-y-2">
-                    {item.image_url && (
-                      <img
-                        src={item.image_url}
-                        alt={item.title}
-                        className="w-full h-36 object-cover rounded-xl bg-slate-100"
-                      />
-                    )}
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700">
-                        {item.tag || 'Novidade'}
-                      </span>
-                      <span
-                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                          item.active
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-slate-200 text-slate-600'
-                        }`}
-                      >
-                        {item.active ? 'Ativa na Home' : 'Oculta'}
-                      </span>
-                    </div>
-                    <h3 className="font-display font-bold text-slate-900">
-                      {item.title}
-                    </h3>
-                    <p className="text-xs text-slate-600">{item.summary}</p>
-                  </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {newsList.map((item) => {
+                const isEditing = editingNewsId === item.id
 
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                    <button
-                      type="button"
-                      onClick={() => toggleNewsActive(item)}
-                      className="text-xs font-semibold text-slate-700 hover:text-slate-950"
+                if (isEditing) {
+                  return (
+                    <form
+                      key={item.id}
+                      onSubmit={(e) => handleSaveEditedNews(e, item)}
+                      className="md:col-span-2 lg:col-span-3 bg-white border-2 border-slate-900 rounded-2xl p-5 space-y-4"
                     >
-                      {item.active ? 'Ocultar da Home' : 'Mostrar na Home'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteNews(item)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-900">
+                          Editar Notícia
+                        </span>
+                        <button
+                          type="button"
+                          onClick={cancelEditingNews}
+                          className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div className="lg:col-span-2">
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                            Título *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={editNewsTitle}
+                            onChange={(e) => setEditNewsTitle(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                            Etiqueta
+                          </label>
+                          <input
+                            type="text"
+                            value={editNewsTag}
+                            onChange={(e) => setEditNewsTag(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                            Imagem (URL ou Foto)
+                          </label>
+                          <div className="flex gap-1.5">
+                            <label className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
+                              <Upload className="w-3.5 h-3.5" />
+                              <span>{uploadingEditNewsImg ? '...' : 'Foto'}</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={handleEditNewsImageUpload}
+                                disabled={uploadingEditNewsImg}
+                                className="hidden"
+                              />
+                            </label>
+                            <input
+                              type="url"
+                              value={editNewsImg}
+                              onChange={(e) => setEditNewsImg(e.target.value)}
+                              placeholder="https://..."
+                              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="sm:col-span-2 lg:col-span-4">
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                            Resumo *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={editNewsSummary}
+                            onChange={(e) => setEditNewsSummary(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editNewsActive}
+                            onChange={(e) => setEditNewsActive(e.target.checked)}
+                          />
+                          <span>Ativa na Página Inicial</span>
+                        </label>
+
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={cancelEditingNews}
+                            className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={updatingNews || uploadingEditNewsImg}
+                            className="px-5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold disabled:opacity-50"
+                          >
+                            {updatingNews ? 'A guardar...' : 'Guardar Alterações'}
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  )
+                }
+
+                return (
+                  <div
+                    key={item.id}
+                    className={`bg-white border rounded-2xl p-4 flex flex-col justify-between gap-3 ${
+                      item.active ? 'border-slate-200' : 'border-slate-200/70 opacity-65'
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      {item.image_url && (
+                        <img
+                          src={item.image_url}
+                          alt={item.title}
+                          className="w-full h-36 object-cover rounded-xl border border-slate-100"
+                        />
+                      )}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800">
+                          {item.tag || 'Novidade'}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            item.active
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {item.active ? 'Ativa na Home' : 'Oculta'}
+                        </span>
+                      </div>
+
+                      <h3 className="font-display font-bold text-slate-900">
+                        {item.title}
+                      </h3>
+                      <p className="text-xs text-slate-600">{item.summary}</p>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1 pt-2 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => startEditingNews(item)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Editar</span>
+                      </button>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => toggleNewsActive(item)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                        >
+                          {item.active ? (
+                            <>
+                              <EyeOff className="w-3.5 h-3.5" />
+                              <span>Ocultar</span>
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="w-3.5 h-3.5 text-emerald-700" />
+                              <span>Mostrar</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteNews(item)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
         )}
