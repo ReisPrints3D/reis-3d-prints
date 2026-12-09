@@ -374,7 +374,7 @@ export const HomePage: React.FC = () => {
               </h2>
             </div>
             <p className="text-xs sm:text-sm text-zinc-500">
-              Feiras, novidades de oficina e atualizações do projeto.
+              Feiras, novidades e projetos.
             </p>
           </div>
 
