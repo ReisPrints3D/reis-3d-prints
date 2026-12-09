@@ -22,6 +22,7 @@ import {
   Newspaper,
   Package,
   Palette,
+  Paperclip,
   Pencil,
   Plus,
   Ruler,
@@ -33,6 +34,7 @@ import {
   Upload,
   UserPlus,
   Users,
+  Video,
   Wallet,
   X,
 } from 'lucide-react'
@@ -144,6 +146,7 @@ interface ManagedOrder extends Order {
   due_date?: string | null
   deposit_amount?: number
   items?: OrderLineItem[]
+  attachments?: string[]
 }
 
 interface FairSaleItem {
@@ -868,6 +871,8 @@ export const ManagementPage: React.FC = () => {
   const [ordTotal, setOrdTotal] = useState('0')
   const [ordCost, setOrdCost] = useState('0')
 
+  const [ordAttachments, setOrdAttachments] = useState<string[]>([])
+  const [uploadingOrdAtt, setUploadingOrdAtt] = useState(false)
   const [ordLines, setOrdLines] = useState<OrderLineItem[]>([])
   const [newOrdLineProduct, setNewOrdLineProduct] = useState('')
   const [newOrdLineQty, setNewOrdLineQty] = useState('1')
@@ -887,6 +892,9 @@ export const ManagementPage: React.FC = () => {
   const [editOrdDueDate, setEditOrdDueDate] = useState('')
   const [editOrdTotal, setEditOrdTotal] = useState('0')
   const [editOrdCost, setEditOrdCost] = useState('0')
+  const [editOrdAttachments, setEditOrdAttachments] = useState<string[]>([])
+  const [uploadingEditOrdAtt, setUploadingEditOrdAtt] = useState(false)
+  const [attachmentsModalOrder, setAttachmentsModalOrder] = useState<ManagedOrder | null>(null)
   const [editOrdLines, setEditOrdLines] = useState<OrderLineItem[]>([])
   const [editLineProduct, setEditLineProduct] = useState('')
   const [editLineQty, setEditLineQty] = useState('1')
@@ -1744,6 +1752,90 @@ export const ManagementPage: React.FC = () => {
     return data.publicUrl
   }
 
+  const isVideoAttachmentUrl = (url: string): boolean =>
+    /\.(mp4|mov|webm|ogg|m4v)(\?|$)/i.test(url)
+
+  const getAttachmentDisplayName = (url: string, idx: number): string => {
+    try {
+      const clean = decodeURIComponent(url.split('?')[0])
+      const tail = clean.split('/').pop() || ''
+      const stripped = tail.replace(/^\d+-[a-z0-9]+-/i, '')
+      return stripped || `Anexo ${idx + 1}`
+    } catch {
+      return `Anexo ${idx + 1}`
+    }
+  }
+
+  const uploadOrderAttachmentToBucket = async (file: File): Promise<string | null> => {
+    if (!isSupabaseConfigured || !supabase) {
+      showToast('Supabase não configurado para enviar anexos.')
+      return null
+    }
+    const ext = file.name.split('.').pop()?.toLowerCase() || 'bin'
+    const baseClean = file.name
+      .replace(/\.[^/.]+$/, '')
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 32)
+    const safeName = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${baseClean}.${ext}`
+    const filePath = `encomendas/${safeName}`
+
+    const { error: uploadError } = await supabase.storage
+      .from('r3dp-media')
+      .upload(filePath, file, {
+        cacheControl: '3600',
+        upsert: false,
+      })
+
+    if (uploadError) throw uploadError
+
+    const { data } = supabase.storage.from('r3dp-media').getPublicUrl(filePath)
+    return data.publicUrl
+  }
+
+  const handleNewOrderAttachmentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || [])
+    if (files.length === 0) return
+    setUploadingOrdAtt(true)
+    try {
+      const uploaded: string[] = []
+      for (const file of files) {
+        const url = await uploadOrderAttachmentToBucket(file)
+        if (url) uploaded.push(url)
+      }
+      if (uploaded.length > 0) {
+        setOrdAttachments((prev) => [...prev, ...uploaded])
+        showToast(`${uploaded.length} anexo(s) adicionado(s)!`)
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Erro ao carregar anexo')
+    } finally {
+      setUploadingOrdAtt(false)
+      e.target.value = ''
+    }
+  }
+
+  const handleEditOrderAttachmentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || [])
+    if (files.length === 0) return
+    setUploadingEditOrdAtt(true)
+    try {
+      const uploaded: string[] = []
+      for (const file of files) {
+        const url = await uploadOrderAttachmentToBucket(file)
+        if (url) uploaded.push(url)
+      }
+      if (uploaded.length > 0) {
+        setEditOrdAttachments((prev) => [...prev, ...uploaded])
+        showToast(`${uploaded.length} anexo(s) adicionado(s)!`)
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Erro ao carregar anexo')
+    } finally {
+      setUploadingEditOrdAtt(false)
+      e.target.value = ''
+    }
+  }
+
   const handleNewProductImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
@@ -2296,7 +2388,7 @@ export const ManagementPage: React.FC = () => {
       is_custom: !selectedCatalogModel,
       product_name: finalProductLabel,
       description: finalDescription,
-      attachments: [],
+      attachments: ordAttachments,
       items: ordLines,
       kanban_stage: 'Orçamento' as KanbanStage,
       order_status: 'Ativa' as const,
@@ -2320,7 +2412,9 @@ export const ManagementPage: React.FC = () => {
         setOrders((prev) => [
           {
             ...(data as any),
-            attachments: [],
+            attachments: Array.isArray((data as any).attachments)
+              ? (data as any).attachments
+              : ordAttachments,
             items: Array.isArray((data as any).items)
               ? (data as any).items
               : ordLines,
@@ -2360,6 +2454,7 @@ export const ManagementPage: React.FC = () => {
     setOrdDepositAmount('0')
     setOrdTotal('0')
     setOrdCost('0')
+    setOrdAttachments([])
     setOrdLines([])
     setShowNewOrder(false)
     showToast(`Encomenda ${code} criada!`)
@@ -2382,6 +2477,13 @@ export const ManagementPage: React.FC = () => {
     setEditOrdDueDate(ord.due_date || '')
     setEditOrdTotal(String(ord.total_amount ?? 0))
     setEditOrdCost(String(ord.cost_amount ?? 0))
+    setEditOrdAttachments(
+      Array.isArray(ord.attachments)
+        ? ord.attachments
+            .map((a: any) => (typeof a === 'string' ? a : a?.url || ''))
+            .filter(Boolean)
+        : []
+    )
     setEditOrdLines(
       Array.isArray(ord.items) && ord.items.length > 0 ? ord.items : oMeta.items || []
     )
@@ -2432,6 +2534,7 @@ export const ManagementPage: React.FC = () => {
       origin: editOrdOrigin,
       product_name: summaryFromLines,
       description: editOrdDesc.trim() || null,
+      attachments: editOrdAttachments,
       items: editOrdLines,
       kanban_stage: editOrdStage,
       payment_status: editOrdPayment,
@@ -3676,6 +3779,127 @@ export const ManagementPage: React.FC = () => {
                 >
                   <MessageSquareText className="w-3.5 h-3.5" />
                   <span>Abrir WhatsApp</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {attachmentsModalOrder && (
+          <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 max-w-3xl w-full max-h-[88vh] overflow-y-auto space-y-4 shadow-xl">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div>
+                  <h2 className="font-display text-base font-bold text-slate-900">
+                    Anexos da Encomenda · {attachmentsModalOrder.order_code || 'R3DP'}
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {attachmentsModalOrder.customer_name} —{' '}
+                    {attachmentsModalOrder.product_name || 'Pedido'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAttachmentsModalOrder(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {Array.isArray(attachmentsModalOrder.attachments) &&
+              attachmentsModalOrder.attachments.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                  {attachmentsModalOrder.attachments.map((rawAtt: any, idx: number) => {
+                    const url = typeof rawAtt === 'string' ? rawAtt : rawAtt?.url
+                    if (!url) return null
+                    const isVideo = isVideoAttachmentUrl(url)
+                    const isImage =
+                      !isVideo &&
+                      /\.(jpg|jpeg|png|webp|gif|bmp|svg)(\?|$)/i.test(url)
+                    const label = getAttachmentDisplayName(url, idx)
+
+                    return (
+                      <div
+                        key={`${url}-${idx}`}
+                        className="rounded-xl border border-slate-200 bg-[#f8f9fb] p-2.5 flex flex-col justify-between gap-2"
+                      >
+                        {isVideo ? (
+                          <video
+                            src={url}
+                            controls
+                            className="w-full h-40 rounded-lg object-cover bg-slate-900"
+                          />
+                        ) : isImage ? (
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="block overflow-hidden rounded-lg bg-white border border-slate-100"
+                          >
+                            <img
+                              src={url}
+                              alt={label}
+                              className="w-full h-40 object-cover hover:scale-105 transition"
+                            />
+                          </a>
+                        ) : (
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="h-40 rounded-lg bg-white border border-slate-200 flex flex-col items-center justify-center gap-1.5 text-slate-600 hover:bg-slate-50 p-3 text-center"
+                          >
+                            <Paperclip className="w-6 h-6 text-amber-600" />
+                            <span className="text-xs font-semibold break-all line-clamp-2">
+                              {label}
+                            </span>
+                          </a>
+                        )}
+
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <span className="text-[11px] font-medium text-slate-600 truncate">
+                            {label}
+                          </span>
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 hover:underline shrink-0"
+                          >
+                            <span>Abrir</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500 py-6 text-center">
+                  Esta encomenda não tem anexos associados.
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = attachmentsModalOrder
+                    setAttachmentsModalOrder(null)
+                    startEditingOrder(target)
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Gerir Anexos na Encomenda</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAttachmentsModalOrder(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+                >
+                  Fechar
                 </button>
               </div>
             </div>
@@ -4946,6 +5170,93 @@ export const ManagementPage: React.FC = () => {
                 </div>
 
                 <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      Anexos / Referências da Encomenda (fotos, vídeos, STL, PDF...)
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5 text-amber-600" />
+                      <span>
+                        {uploadingOrdAtt ? 'A carregar...' : '+ Anexar Ficheiros'}
+                      </span>
+                      <input
+                        type="file"
+                        multiple
+                        onChange={handleNewOrderAttachmentUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+
+                  {ordAttachments.length > 0 && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      {ordAttachments.map((url, idx) => {
+                        const isVideo = isVideoAttachmentUrl(url)
+                        const isImage =
+                          !isVideo &&
+                          /\.(jpg|jpeg|png|webp|gif|bmp|svg)(\?|$)/i.test(url)
+                        const label = getAttachmentDisplayName(url, idx)
+                        return (
+                          <div
+                            key={`${url}-${idx}`}
+                            className="relative rounded-xl border border-slate-200 bg-[#f8f9fb] p-1.5 space-y-1"
+                          >
+                            {isVideo ? (
+                              <video
+                                src={url}
+                                className="w-full h-24 rounded-lg object-cover bg-slate-900"
+                              />
+                            ) : isImage ? (
+                              <a href={url} target="_blank" rel="noreferrer">
+                                <img
+                                  src={url}
+                                  alt={label}
+                                  className="w-full h-24 rounded-lg object-cover"
+                                />
+                              </a>
+                            ) : (
+                              <a
+                                href={url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="h-24 rounded-lg bg-white border border-slate-200 flex flex-col items-center justify-center p-2 text-center"
+                              >
+                                <Paperclip className="w-4 h-4 text-amber-600 mb-1" />
+                                <span className="text-[10px] font-semibold text-slate-700 line-clamp-2 break-all">
+                                  {label}
+                                </span>
+                              </a>
+                            )}
+                            <div className="flex items-center justify-between gap-1 px-0.5">
+                              <a
+                                href={url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-[10px] font-semibold text-slate-700 hover:underline truncate"
+                              >
+                                {label}
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOrdAttachments((prev) =>
+                                    prev.filter((_, i) => i !== idx)
+                                  )
+                                }
+                                title="Remover anexo"
+                                className="text-slate-400 hover:text-rose-600 shrink-0"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 space-y-2.5">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                     Linhas de produtos diferentes na encomenda (opcional)
                   </div>
@@ -5197,6 +5508,99 @@ export const ManagementPage: React.FC = () => {
                         </div>
                       </div>
 
+                      <div className="pt-2 border-t border-slate-100 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            Anexos da Encomenda ({editOrdAttachments.length})
+                          </span>
+                          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer">
+                            <Upload className="w-3.5 h-3.5 text-amber-600" />
+                            <span>
+                              {uploadingEditOrdAtt ? 'A carregar...' : '+ Adicionar Anexo'}
+                            </span>
+                            <input
+                              type="file"
+                              multiple
+                              onChange={handleEditOrderAttachmentUpload}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+
+                        {editOrdAttachments.length === 0 ? (
+                          <p className="text-xs text-slate-400">
+                            Nenhum anexo nesta encomenda.
+                          </p>
+                        ) : (
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                            {editOrdAttachments.map((url, idx) => {
+                              const isVideo = isVideoAttachmentUrl(url)
+                              const isImage =
+                                !isVideo &&
+                                /\.(jpg|jpeg|png|webp|gif|bmp|svg)(\?|$)/i.test(url)
+                              const label = getAttachmentDisplayName(url, idx)
+                              return (
+                                <div
+                                  key={`${url}-${idx}`}
+                                  className="rounded-xl border border-slate-200 bg-[#f8f9fb] p-2 space-y-1.5"
+                                >
+                                  {isVideo ? (
+                                    <video
+                                      src={url}
+                                      controls
+                                      className="w-full h-28 rounded-lg object-cover bg-slate-900"
+                                    />
+                                  ) : isImage ? (
+                                    <a href={url} target="_blank" rel="noreferrer">
+                                      <img
+                                        src={url}
+                                        alt={label}
+                                        className="w-full h-28 rounded-lg object-cover hover:opacity-90 transition"
+                                      />
+                                    </a>
+                                  ) : (
+                                    <a
+                                      href={url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="h-28 rounded-lg bg-white border border-slate-200 flex flex-col items-center justify-center p-2 text-center hover:bg-slate-50"
+                                    >
+                                      <Paperclip className="w-5 h-5 text-amber-600 mb-1" />
+                                      <span className="text-[11px] font-semibold text-slate-700 line-clamp-2 break-all">
+                                        {label}
+                                      </span>
+                                    </a>
+                                  )}
+                                  <div className="flex items-center justify-between gap-1">
+                                    <a
+                                      href={url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 hover:underline truncate"
+                                    >
+                                      <span className="truncate">{label}</span>
+                                      <ExternalLink className="w-3 h-3 shrink-0" />
+                                    </a>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEditOrdAttachments((prev) =>
+                                          prev.filter((_, i) => i !== idx)
+                                        )
+                                      }
+                                      title="Remover anexo"
+                                      className="text-slate-400 hover:text-rose-600 shrink-0"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+
                       <div className="pt-2 border-t border-slate-100 space-y-2">
                         <div className="flex items-center justify-between">
                           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -5352,6 +5756,62 @@ export const ManagementPage: React.FC = () => {
                             {ord.description && (
                               <div className="text-xs text-slate-500 line-clamp-1">
                                 {ord.description}
+                              </div>
+                            )}
+                            {Array.isArray(ord.attachments) && ord.attachments.length > 0 && (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                {ord.attachments.slice(0, 3).map((rawAtt: any, idx: number) => {
+                                  const url =
+                                    typeof rawAtt === 'string' ? rawAtt : rawAtt?.url
+                                  if (!url) return null
+                                  const isVideo = isVideoAttachmentUrl(url)
+                                  const isImage =
+                                    !isVideo &&
+                                    /\.(jpg|jpeg|png|webp|gif|bmp|svg)(\?|$)/i.test(url)
+                                  return isImage ? (
+                                    <a
+                                      key={`${url}-${idx}`}
+                                      href={url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      title={`Abrir anexo ${idx + 1}`}
+                                      className="block w-8 h-8 rounded-md overflow-hidden border border-slate-200 bg-slate-100 shrink-0 hover:ring-2 hover:ring-amber-400"
+                                    >
+                                      <img
+                                        src={url}
+                                        alt={`Anexo ${idx + 1}`}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    </a>
+                                  ) : (
+                                    <a
+                                      key={`${url}-${idx}`}
+                                      href={url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      title={getAttachmentDisplayName(url, idx)}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10px] font-semibold text-slate-700"
+                                    >
+                                      {isVideo ? (
+                                        <Video className="w-3 h-3 text-amber-600" />
+                                      ) : (
+                                        <Paperclip className="w-3 h-3 text-amber-600" />
+                                      )}
+                                      <span>Anexo {idx + 1}</span>
+                                    </a>
+                                  )
+                                })}
+                                <button
+                                  type="button"
+                                  onClick={() => setAttachmentsModalOrder(ord)}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold"
+                                >
+                                  <Paperclip className="w-3 h-3" />
+                                  <span>
+                                    {ord.attachments.length}{' '}
+                                    {ord.attachments.length === 1 ? 'anexo' : 'anexos'}
+                                  </span>
+                                </button>
                               </div>
                             )}
                           </td>
@@ -5869,6 +6329,19 @@ export const ManagementPage: React.FC = () => {
                             <div className="text-xs text-slate-600 line-clamp-2">
                               {ord.product_name}
                             </div>
+                            {Array.isArray(ord.attachments) && ord.attachments.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setAttachmentsModalOrder(ord)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[11px] font-semibold text-amber-900 transition"
+                              >
+                                <Paperclip className="w-3 h-3" />
+                                <span>
+                                  Ver {ord.attachments.length}{' '}
+                                  {ord.attachments.length === 1 ? 'anexo' : 'anexos'}
+                                </span>
+                              </button>
+                            )}
                             <select
                               value={
                                 KANBAN_ACTIVE_STAGES.includes(ord.kanban_stage as string)
@@ -5935,8 +6408,21 @@ export const ManagementPage: React.FC = () => {
                               {ord.customer_contact}
                             </div>
                           </td>
-                          <td className="py-3 px-4 text-xs text-slate-700">
-                            {ord.product_name || 'Pedido'}
+                          <td className="py-3 px-4 text-xs text-slate-700 space-y-1">
+                            <div>{ord.product_name || 'Pedido'}</div>
+                            {Array.isArray(ord.attachments) && ord.attachments.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setAttachmentsModalOrder(ord)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[10px] font-bold text-amber-900"
+                              >
+                                <Paperclip className="w-3 h-3" />
+                                <span>
+                                  {ord.attachments.length}{' '}
+                                  {ord.attachments.length === 1 ? 'anexo' : 'anexos'}
+                                </span>
+                              </button>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-xs font-semibold text-slate-700">
                             {ord.payment_status}
