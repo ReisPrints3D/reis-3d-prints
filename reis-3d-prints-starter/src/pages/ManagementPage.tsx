@@ -708,6 +708,7 @@ export const ManagementPage: React.FC = () => {
       { data: cData },
       { data: sData },
       { data: purData },
+      { data: fairData, error: fairError },
       { data: optData, error: optError },
     ] = await Promise.all([
       supabase.from('products').select('*').order('created_at', { ascending: false }),
@@ -716,6 +717,7 @@ export const ManagementPage: React.FC = () => {
       supabase.from('customers').select('*').order('created_at', { ascending: false }),
       supabase.from('suppliers').select('*').order('created_at', { ascending: false }),
       supabase.from('purchases').select('*').order('created_at', { ascending: false }),
+      supabase.from('fair_sales').select('*').order('sale_date', { ascending: false }),
       supabase
         .from('catalog_options')
         .select('*')
@@ -764,6 +766,18 @@ export const ManagementPage: React.FC = () => {
           date: row.purchase_date || row.date || new Date().toISOString().slice(0, 10),
           status: row.status === 'Concluída' ? 'Concluída' : 'Pendente',
           lines: Array.isArray(row.lines) ? row.lines : [],
+        }))
+      )
+    }
+    if (!fairError && fairData && fairData.length > 0) {
+      setFairSales(
+        (fairData as any[]).map((row) => ({
+          id: row.id,
+          fairTitle: row.fair_title || row.fairTitle || 'Feira',
+          date: row.sale_date || row.date || new Date().toISOString().slice(0, 10),
+          totalSold: Number(row.total_sold ?? row.totalSold ?? 0),
+          fairCost: Number(row.fair_cost ?? row.fairCost ?? 0),
+          notes: row.notes || undefined,
         }))
       )
     }
@@ -2302,21 +2316,52 @@ export const ManagementPage: React.FC = () => {
     showToast('Feira adicionada ao calendário!')
   }
 
-  const handleAddQuickFairSale = (e: React.FormEvent) => {
+  const handleAddQuickFairSale = async (e: React.FormEvent) => {
     e.preventDefault()
     const soldNum = Number(quickFairTotal) || 0
     if (!quickFairTitle.trim() || soldNum <= 0) return
 
-    const sale: FairSaleItem = {
+    const saleDate = quickFairDate || new Date().toISOString().slice(0, 10)
+    const costNum = Math.max(0, Number(quickFairCost) || 0)
+    const notesVal = quickFairNotes.trim() || undefined
+
+    let createdSale: FairSaleItem = {
       id: `fsale-${Date.now()}`,
       fairTitle: quickFairTitle.trim(),
-      date: quickFairDate || new Date().toISOString().slice(0, 10),
+      date: saleDate,
       totalSold: soldNum,
-      fairCost: Math.max(0, Number(quickFairCost) || 0),
-      notes: quickFairNotes.trim() || undefined,
+      fairCost: costNum,
+      notes: notesVal,
     }
 
-    setFairSales((prev) => [sale, ...prev])
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase
+        .from('fair_sales')
+        .insert({
+          fair_title: createdSale.fairTitle,
+          sale_date: createdSale.date,
+          total_sold: createdSale.totalSold,
+          fair_cost: createdSale.fairCost,
+          notes: createdSale.notes || null,
+        })
+        .select()
+        .single()
+
+      if (error) {
+        showToast(`Guardado localmente (aviso BD fair_sales): ${error.message}`)
+      } else if (data) {
+        createdSale = {
+          id: (data as any).id,
+          fairTitle: (data as any).fair_title,
+          date: (data as any).sale_date,
+          totalSold: Number((data as any).total_sold || 0),
+          fairCost: Number((data as any).fair_cost || 0),
+          notes: (data as any).notes || undefined,
+        }
+      }
+    }
+
+    setFairSales((prev) => [createdSale, ...prev])
     setQuickFairTitle('')
     setQuickFairTotal('')
     setQuickFairCost('0')
@@ -2332,23 +2377,51 @@ export const ManagementPage: React.FC = () => {
     setEditFairSaleNotes(item.notes || '')
   }
 
-  const handleSaveFairSale = (e: React.FormEvent, id: string) => {
+  const handleSaveFairSale = async (e: React.FormEvent, id: string) => {
     e.preventDefault()
-    setFairSales((prev) =>
-      prev.map((f) =>
-        f.id === id
-          ? {
-              ...f,
-              fairTitle: editFairSaleTitle.trim() || f.fairTitle,
-              totalSold: Math.max(0, Number(editFairSaleTotal) || 0),
-              fairCost: Math.max(0, Number(editFairSaleCost) || 0),
-              notes: editFairSaleNotes.trim() || undefined,
-            }
-          : f
-      )
-    )
+    const currentItem = fairSales.find((f) => f.id === id)
+    if (!currentItem) return
+
+    const updated: FairSaleItem = {
+      ...currentItem,
+      fairTitle: editFairSaleTitle.trim() || currentItem.fairTitle,
+      totalSold: Math.max(0, Number(editFairSaleTotal) || 0),
+      fairCost: Math.max(0, Number(editFairSaleCost) || 0),
+      notes: editFairSaleNotes.trim() || undefined,
+    }
+
+    if (isSupabaseConfigured && supabase && !id.startsWith('fsale-')) {
+      const { error } = await supabase
+        .from('fair_sales')
+        .update({
+          fair_title: updated.fairTitle,
+          total_sold: updated.totalSold,
+          fair_cost: updated.fairCost,
+          notes: updated.notes || null,
+        })
+        .eq('id', id)
+      if (error) {
+        showToast(`Erro ao atualizar feira na BD: ${error.message}`)
+        return
+      }
+    }
+
+    setFairSales((prev) => prev.map((f) => (f.id === id ? updated : f)))
     setEditingFairSaleId(null)
     showToast('Detalhes da feira atualizados!')
+  }
+
+  const handleDeleteFairSale = async (item: FairSaleItem) => {
+    if (isSupabaseConfigured && supabase && !item.id.startsWith('fsale-')) {
+      const { error } = await supabase.from('fair_sales').delete().eq('id', item.id)
+      if (error) {
+        showToast(`Erro ao eliminar feira na BD: ${error.message}`)
+        return
+      }
+    }
+    setFairSales((prev) => prev.filter((x) => x.id !== item.id))
+    if (editingFairSaleId === item.id) setEditingFairSaleId(null)
+    showToast('Registo de feira removido')
   }
 
   if (!unlocked) {
@@ -4822,9 +4895,7 @@ export const ManagementPage: React.FC = () => {
                             </button>
                             <button
                               type="button"
-                              onClick={() =>
-                                setFairSales((prev) => prev.filter((x) => x.id !== fs.id))
-                              }
+                              onClick={() => handleDeleteFairSale(fs)}
                               className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -6241,20 +6312,20 @@ export const ManagementPage: React.FC = () => {
 
                 <div className="pt-3 border-t border-slate-100 space-y-2.5">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    Detalhe por linha (opcional)
+                    Adicionar linhas de itens (opcional — bobinas, cores, materiais, quantidades)
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
                     <input
                       type="text"
                       value={lineLabel}
                       onChange={(e) => setLineLabel(e.target.value)}
-                      placeholder="Artigo (ex: Bobina PLA)"
-                      className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                      placeholder="Ex: Bobina 1kg"
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
                     />
                     <select
                       value={lineMaterial}
                       onChange={(e) => setLineMaterial(e.target.value)}
-                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs"
+                      className="px-2 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
                     >
                       {materialsList.map((m) => (
                         <option key={m} value={m}>
@@ -6262,31 +6333,33 @@ export const ManagementPage: React.FC = () => {
                         </option>
                       ))}
                     </select>
-                    <input
-                      type="text"
+                    <select
                       value={lineColor}
                       onChange={(e) => setLineColor(e.target.value)}
-                      placeholder="Cor"
-                      className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                      className="px-2 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
+                    >
+                      {colorsList.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min="1"
+                      value={lineSpools}
+                      onChange={(e) => setLineSpools(e.target.value)}
+                      placeholder="Qtd"
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
                     />
-                    <div className="flex gap-1.5">
-                      <input
-                        type="number"
-                        min="1"
-                        value={lineSpools}
-                        onChange={(e) => setLineSpools(e.target.value)}
-                        title="Quantidade"
-                        className="w-16 px-2 py-1.5 rounded-xl border border-slate-200 text-xs"
-                      />
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={lineUnitPrice}
-                        onChange={(e) => setLineUnitPrice(e.target.value)}
-                        title="Preço unitário (€)"
-                        className="flex-1 px-2 py-1.5 rounded-xl border border-slate-200 text-xs"
-                      />
-                    </div>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={lineUnitPrice}
+                      onChange={(e) => setLineUnitPrice(e.target.value)}
+                      placeholder="Preço un. (€)"
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                    />
                     <button
                       type="button"
                       onClick={handleAddPurchaseLine}
@@ -6301,10 +6374,11 @@ export const ManagementPage: React.FC = () => {
                       {purLines.map((l) => (
                         <span
                           key={l.id}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-medium"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-medium text-slate-800"
                         >
                           <span>
-                            {l.spools}x {l.label} ({(l.spools * l.unitPrice).toFixed(2)} €)
+                            {l.spools}x {l.label} ({l.material} · {l.color}) —{' '}
+                            {(l.spools * l.unitPrice).toFixed(2)} €
                           </span>
                           <button
                             type="button"
@@ -6353,77 +6427,51 @@ export const ManagementPage: React.FC = () => {
                     <form
                       key={pur.id}
                       onSubmit={(e) => handleSaveEditedPurchase(e, pur)}
-                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3"
                     >
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                          Fornecedor
-                        </label>
-                        <input
-                          type="text"
-                          value={editPurSupplier}
-                          onChange={(e) => setEditPurSupplier(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                        />
-                      </div>
-
-                      <div className="lg:col-span-2">
-                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                          Descrição *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={editPurDesc}
-                          onChange={(e) => setEditPurDesc(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                          Data
-                        </label>
-                        <input
-                          type="date"
-                          value={editPurDate}
-                          onChange={(e) => setEditPurDate(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                          Preço Total (€)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          value={editPurAmount}
-                          onChange={(e) => setEditPurAmount(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                          Estado
-                        </label>
-                        <select
-                          value={editPurStatus}
-                          onChange={(e) =>
-                            setEditPurStatus(
-                              e.target.value as 'Pendente' | 'Concluída'
-                            )
-                          }
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                        >
-                          <option value="Pendente">Pendente</option>
-                          <option value="Concluída">Concluída</option>
-                        </select>
-                      </div>
-
-                      <div className="sm:col-span-2 lg:col-span-4 flex justify-end gap-2">
+                      <input
+                        type="text"
+                        required
+                        value={editPurSupplier}
+                        onChange={(e) => setEditPurSupplier(e.target.value)}
+                        placeholder="Fornecedor"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                      <input
+                        type="text"
+                        required
+                        value={editPurDesc}
+                        onChange={(e) => setEditPurDesc(e.target.value)}
+                        placeholder="Descrição"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={editPurAmount}
+                        onChange={(e) => setEditPurAmount(e.target.value)}
+                        placeholder="Valor (€)"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                      <input
+                        type="date"
+                        value={editPurDate}
+                        onChange={(e) => setEditPurDate(e.target.value)}
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                      <select
+                        value={editPurStatus}
+                        onChange={(e) =>
+                          setEditPurStatus(
+                            e.target.value as 'Pendente' | 'Concluída'
+                          )
+                        }
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                      >
+                        <option value="Pendente">Pendente</option>
+                        <option value="Concluída">Concluída</option>
+                      </select>
+                      <div className="sm:col-span-2 lg:col-span-5 flex justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => setEditingPurchaseId(null)}
@@ -6444,7 +6492,7 @@ export const ManagementPage: React.FC = () => {
             )}
 
             <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[780px]">
+              <table className="w-full text-left border-collapse min-w-[760px]">
                 <thead>
                   <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                     <th className="py-3.5 px-4">Data</th>
@@ -6458,7 +6506,9 @@ export const ManagementPage: React.FC = () => {
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {purchases.map((p) => (
                     <tr key={p.id} className="hover:bg-slate-50/70">
-                      <td className="py-3 px-4 text-xs text-slate-500">{p.date}</td>
+                      <td className="py-3 px-4 font-mono text-xs text-slate-500">
+                        {p.date}
+                      </td>
                       <td className="py-3 px-4 font-semibold text-slate-900">
                         {p.supplierName}
                       </td>
@@ -6474,7 +6524,7 @@ export const ManagementPage: React.FC = () => {
                           {p.status}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-right font-semibold text-slate-900">
+                      <td className="py-3 px-4 text-right font-bold text-slate-900">
                         {p.amount.toFixed(2)} €
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap space-x-1">
@@ -6489,8 +6539,7 @@ export const ManagementPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => handleDeletePurchase(p)}
-                          title="Eliminar compra"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -6511,7 +6560,7 @@ export const ManagementPage: React.FC = () => {
                 Notícias &amp; Novidades (Página Inicial)
               </h1>
               <p className="text-sm text-slate-500">
-                Publica novidades, promoções ou feiras na página inicial do site.
+                Adiciona ou gere novidades que aparecem na página inicial do site.
               </p>
             </div>
 
@@ -6519,56 +6568,34 @@ export const ManagementPage: React.FC = () => {
               onSubmit={handleAddNews}
               className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4"
             >
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                <div>
+              <h2 className="font-display text-base font-bold text-slate-900">
+                Publicar nova notícia
+              </h2>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="sm:col-span-2">
                   <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Título da Notícia *
+                    Título *
                   </label>
                   <input
                     type="text"
                     required
                     value={newNewsTitle}
                     onChange={(e) => setNewNewsTitle(e.target.value)}
-                    placeholder="Ex: Estaremos na Feira de Natal este fim de semana"
+                    placeholder="Ex: Novas cores de PLA Matte disponíveis"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
                   />
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Etiqueta / Tag
+                    Etiqueta
                   </label>
                   <input
                     type="text"
                     value={newNewsTag}
                     onChange={(e) => setNewNewsTag(e.target.value)}
-                    placeholder="Novidade, Feira, Promoção..."
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      Imagem da Notícia (opcional)
-                    </label>
-                    <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-800 cursor-pointer">
-                      <Upload className="w-3 h-3" />
-                      <span>{uploadingNewsImg ? 'A enviar...' : 'Foto do PC'}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        disabled={uploadingNewsImg}
-                        onChange={handleNewNewsImageUpload}
-                        className="hidden"
-                      />
-                    </label>
-                  </div>
-                  <input
-                    type="text"
-                    value={newNewsImg}
-                    onChange={(e) => setNewNewsImg(e.target.value)}
-                    placeholder="URL da foto ou carrega do PC"
+                    placeholder="Novidade"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
                   />
                 </div>
@@ -6579,11 +6606,48 @@ export const ManagementPage: React.FC = () => {
                   Resumo / Texto *
                 </label>
                 <textarea
-                  rows={2}
+                  rows={3}
                   required
                   value={newNewsSummary}
                   onChange={(e) => setNewNewsSummary(e.target.value)}
-                  placeholder="Escreve a novidade que vai aparecer na página inicial..."
+                  placeholder="Escreve a novidade para mostrar na página inicial..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer transition">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>
+                      {uploadingNewsImg
+                        ? 'A enviar foto...'
+                        : 'Carregar imagem do PC/telemóvel'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingNewsImg}
+                      onChange={handleNewNewsImageUpload}
+                      className="hidden"
+                    />
+                  </label>
+                  {newNewsImg && (
+                    <button
+                      type="button"
+                      onClick={() => setNewNewsImg('')}
+                      className="text-xs font-medium text-slate-500 hover:text-rose-600"
+                    >
+                      Remover foto
+                    </button>
+                  )}
+                </div>
+
+                <input
+                  type="text"
+                  value={newNewsImg}
+                  onChange={(e) => setNewNewsImg(e.target.value)}
+                  placeholder="URL da imagem (opcional)"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
@@ -6596,7 +6660,7 @@ export const ManagementPage: React.FC = () => {
                     onChange={(e) => setNewNewsActive(e.target.checked)}
                     className="rounded border-slate-300"
                   />
-                  <span>Publicar imediatamente na Página Inicial</span>
+                  <span>Mostrar na Página Inicial</span>
                 </label>
 
                 <button
@@ -6610,43 +6674,66 @@ export const ManagementPage: React.FC = () => {
               </div>
             </form>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-3">
               {newsList.map((item) => (
                 <div
                   key={item.id}
-                  className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col justify-between gap-3"
+                  className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                 >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800">
-                        {item.tag || 'Novidade'}
-                      </span>
-                      <span
-                        className={`text-xs font-semibold ${
-                          item.active ? 'text-emerald-700' : 'text-slate-400'
-                        }`}
-                      >
-                        {item.active ? 'Ativa na Home' : 'Oculta'}
-                      </span>
+                  <div className="flex items-start gap-4">
+                    {item.image_url && (
+                      <img
+                        src={item.image_url}
+                        alt={item.title}
+                        className="w-16 h-16 rounded-xl object-cover bg-slate-100 shrink-0"
+                      />
+                    )}
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        {item.tag && (
+                          <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800">
+                            {item.tag}
+                          </span>
+                        )}
+                        <span
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                            item.active
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {item.active ? 'Ativa no site' : 'Oculta'}
+                        </span>
+                      </div>
+                      <h3 className="font-display text-base font-bold text-slate-900">
+                        {item.title}
+                      </h3>
+                      <p className="text-sm text-slate-600">{item.summary}</p>
                     </div>
-                    <h3 className="font-display text-base font-bold text-slate-900">
-                      {item.title}
-                    </h3>
-                    <p className="text-xs text-slate-600 leading-relaxed">{item.summary}</p>
                   </div>
 
-                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
                     <button
                       type="button"
                       onClick={() => toggleNewsActive(item)}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
-                      {item.active ? 'Ocultar' : 'Ativar'}
+                      {item.active ? (
+                        <>
+                          <EyeOff className="w-3.5 h-3.5" />
+                          <span>Ocultar</span>
+                        </>
+                      ) : (
+                        <>
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Mostrar</span>
+                        </>
+                      )}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleDeleteNews(item)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                      className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
