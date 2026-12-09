@@ -8,10 +8,10 @@ export const BRAND_CONFIG = {
   email: 'reisprints3d@hotmail.com',
   categories: [
     'Decoração',
-    'Placas de Nome',
-    'Porta-chaves',
+    'Sazonais',
+    'Organização',
     'Personagens',
-    'Litofanias',
+    'Iluminação',
     'Personalizados',
   ],
   kanbanStages: [
