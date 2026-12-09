@@ -1,15 +1,11 @@
 import React from 'react'
-import { Link } from 'react-router-dom'
 import {
   CheckCircle2,
   ClipboardList,
   Factory,
   Instagram,
-  Layers,
   Mail,
   MessageCircle,
-  PackageCheck,
-  Sparkles,
   Truck,
 } from 'lucide-react'
 import { BRAND_CONFIG, buildMailtoLink, buildWhatsAppLink } from '../lib/contacts'
@@ -170,51 +166,6 @@ export const ContactsPage: React.FC = () => {
           })}
         </div>
       </section>
-
-      {/* Info & FAQ */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
-          <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-700">
-            <Layers className="w-4 h-4" />
-            <span>Materiais &amp; Produção</span>
-          </div>
-          <h3 className="font-display text-xl font-bold text-slate-900">
-            Como trabalhamos cada peça
-          </h3>
-          <p className="text-sm text-slate-600 leading-relaxed">
-            Trabalhamos com filamentos como PLA, PLA+ / Matte / Silk e PETG consoante a
-            finalidade de cada peça (decoração, litofanias, placas de nome, personagens ou
-            uso mais exigente). Como cada tamanho e acabamento muda o tempo de impressão,
-            definimos o valor contigo antes de avançar.
-          </p>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
-          <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-700">
-            <PackageCheck className="w-4 h-4" />
-            <span>Encomendas &amp; Entregas</span>
-          </div>
-          <h3 className="font-display text-xl font-bold text-slate-900">
-            Pedidos personalizados sem complicações
-          </h3>
-          <p className="text-sm text-slate-600 leading-relaxed">
-            Tens uma foto, vídeo ou ideia de uma peça específica? Usa a secção de{' '}
-            <Link to="/personalizados" className="font-semibold text-amber-700 underline">
-              Peça Personalizada
-            </Link>{' '}
-            para anexar referências visuais e facilitar o orçamento.
-          </p>
-          <div className="pt-1">
-            <Link
-              to="/personalizados"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              <span>Ir para Peça Personalizada</span>
-            </Link>
-          </div>
-        </div>
-      </div>
     </div>
   )
 }
