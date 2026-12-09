@@ -1,14 +1,25 @@
 import React, { useState } from 'react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
-import { Instagram, Mail, Menu, MessageCircle, Sparkles, X, Lock } from 'lucide-react'
+import {
+  Instagram,
+  Mail,
+  Menu,
+  MessageCircle,
+  ShoppingBag,
+  Sparkles,
+  X,
+  Lock,
+} from 'lucide-react'
 import { Logo } from './Logo'
 import { BRAND_CONFIG, buildWhatsAppLink } from '../lib/contacts'
+import { useCart } from '../lib/cart'
 
 const FOOTER_LOGO_TEXT =
   'Onde as tuas ideias ganham forma. Orçamentos à medida sem compromisso.'
 
 export const PublicLayout: React.FC = () => {
   const [mobileOpen, setMobileOpen] = useState(false)
+  const { totalCount, setIsOpen } = useCart()
 
   const navLinks = [
     { to: '/', label: 'Início', end: true },
@@ -46,6 +57,21 @@ export const PublicLayout: React.FC = () => {
           </nav>
 
           <div className="hidden sm:flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsOpen(true)}
+              aria-label="Abrir carrinho de orçamento"
+              className="relative inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-800 text-sm font-semibold transition"
+            >
+              <ShoppingBag className="w-4 h-4 text-amber-600" />
+              <span>Carrinho</span>
+              {totalCount > 0 && (
+                <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-amber-500 text-slate-950 text-[11px] font-bold">
+                  {totalCount}
+                </span>
+              )}
+            </button>
+
             <a
               href={BRAND_CONFIG.instagramUrl}
               target="_blank"
@@ -55,6 +81,7 @@ export const PublicLayout: React.FC = () => {
             >
               <Instagram className="w-4 h-4" />
             </a>
+
             <a
               href={buildWhatsAppLink(
                 'Olá Reis 3D Prints! Vi o vosso site e gostaria de falar convosco.'
@@ -68,14 +95,30 @@ export const PublicLayout: React.FC = () => {
             </a>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setMobileOpen(!mobileOpen)}
-            aria-label="Abrir menu"
-            className="md:hidden p-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100"
-          >
-            {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
+          <div className="flex items-center gap-2 md:hidden">
+            <button
+              type="button"
+              onClick={() => setIsOpen(true)}
+              aria-label="Abrir carrinho de orçamento"
+              className="relative inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs font-semibold"
+            >
+              <ShoppingBag className="w-4 h-4 text-amber-600" />
+              {totalCount > 0 && (
+                <span className="inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-amber-500 text-slate-950 text-[10px] font-bold">
+                  {totalCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileOpen(!mobileOpen)}
+              aria-label="Abrir menu"
+              className="p-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100"
+            >
+              {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+          </div>
         </div>
 
         {/* Mobile Menu */}
