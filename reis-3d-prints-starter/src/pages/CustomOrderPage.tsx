@@ -5,6 +5,7 @@ import {
   Image as ImageIcon,
   Instagram,
   MessageCircle,
+  ShoppingBag,
   Sparkles,
   Upload,
   X,
@@ -12,8 +13,11 @@ import {
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
 import { AttachmentItem } from '../lib/types'
 import { BRAND_CONFIG, buildWhatsAppLink } from '../lib/contacts'
+import { useCart } from '../lib/cart'
 
 export const CustomOrderPage: React.FC = () => {
+  const { addCustomItem, setIsOpen } = useCart()
+
   const [customerName, setCustomerName] = useState('')
   const [whatsappContact, setWhatsappContact] = useState('')
   const [instagramContact, setInstagramContact] = useState('')
@@ -26,6 +30,7 @@ export const CustomOrderPage: React.FC = () => {
   const [description, setDescription] = useState('')
   const [files, setFiles] = useState<File[]>([])
   const [submitting, setSubmitting] = useState(false)
+  const [addingToCart, setAddingToCart] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [submittedCode, setSubmittedCode] = useState<string | null>(null)
 
@@ -37,6 +42,87 @@ export const CustomOrderPage: React.FC = () => {
 
   const removeFile = (index: number) => {
     setFiles((prev) => prev.filter((_, i) => i !== index))
+  }
+
+  const uploadReferenceFiles = async (): Promise<AttachmentItem[]> => {
+    const uploadedAttachments: AttachmentItem[] = []
+    if (!isSupabaseConfigured || !supabase || files.length === 0) {
+      return uploadedAttachments
+    }
+
+    for (const file of files) {
+      const safeName = `${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`
+      const path = `custom-requests/${safeName}`
+      const { error: uploadError } = await supabase.storage
+        .from('r3dp-media')
+        .upload(path, file)
+
+      if (!uploadError) {
+        const { data: pubData } = supabase.storage
+          .from('r3dp-media')
+          .getPublicUrl(path)
+
+        const fileType: AttachmentItem['type'] = file.type.startsWith('video/')
+          ? 'video'
+          : file.type.startsWith('image/')
+          ? 'image'
+          : 'file'
+
+        uploadedAttachments.push({
+          name: file.name,
+          url: pubData.publicUrl,
+          type: fileType,
+        })
+      }
+    }
+
+    return uploadedAttachments
+  }
+
+  const handleAddCustomToCart = async () => {
+    setErrorMsg(null)
+    if (!description.trim()) {
+      setErrorMsg(
+        'Preenche pelo menos a descrição da peça personalizada antes de adicionar ao carrinho.'
+      )
+      return
+    }
+
+    setAddingToCart(true)
+    try {
+      const uploadedAttachments = await uploadReferenceFiles()
+      const qtyNumber = Math.max(1, Number(quantity) || 1)
+      const shortTitle =
+        description.trim().length > 48
+          ? `${description.trim().slice(0, 48).trim()}…`
+          : description.trim()
+
+      addCustomItem({
+        id: `custom-${Date.now()}`,
+        title: `${categoryHint}: ${shortTitle}`,
+        categoryHint,
+        quantity: qtyNumber,
+        sizeText: sizeText.trim() || undefined,
+        colorsText: colorsText.trim() || undefined,
+        materialText: materialText.trim() || undefined,
+        description: description.trim(),
+        attachments: uploadedAttachments,
+      })
+
+      setSizeText('')
+      setColorsText('')
+      setMaterialText('')
+      setQuantity('1')
+      setDescription('')
+      setFiles([])
+      setIsOpen(true)
+    } catch (err: any) {
+      setErrorMsg(
+        err?.message || 'Não foi possível adicionar a peça personalizada ao carrinho.'
+      )
+    } finally {
+      setAddingToCart(false)
+    }
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -56,7 +142,6 @@ export const CustomOrderPage: React.FC = () => {
 
     setSubmitting(true)
     const generatedCode = `R3DP-${String(Math.floor(1000 + Math.random() * 9000))}`
-    const uploadedAttachments: AttachmentItem[] = []
 
     const contactSummary = [
       wa ? `WhatsApp: ${wa}` : '',
@@ -69,33 +154,9 @@ export const CustomOrderPage: React.FC = () => {
     const qtyNumber = Math.max(1, Number(quantity) || 1)
 
     try {
+      const uploadedAttachments = await uploadReferenceFiles()
+
       if (isSupabaseConfigured && supabase) {
-        for (const file of files) {
-          const safeName = `${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`
-          const path = `custom-requests/${safeName}`
-          const { error: uploadError } = await supabase.storage
-            .from('r3dp-media')
-            .upload(path, file)
-
-          if (!uploadError) {
-            const { data: pubData } = supabase.storage
-              .from('r3dp-media')
-              .getPublicUrl(path)
-
-            const fileType: AttachmentItem['type'] = file.type.startsWith('video/')
-              ? 'video'
-              : file.type.startsWith('image/')
-              ? 'image'
-              : 'file'
-
-            uploadedAttachments.push({
-              name: file.name,
-              url: pubData.publicUrl,
-              type: fileType,
-            })
-          }
-        }
-
         const fullDesc = [
           `Tipo de peça: ${categoryHint}`,
           `Quantidade: ${qtyNumber}`,
@@ -154,8 +215,8 @@ export const CustomOrderPage: React.FC = () => {
         </h1>
         <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
           Explica o que tens em mente e, se quiseres, anexa{' '}
-          <strong>fotos ou vídeos de referência</strong>. O teu pedido fica registado para
-          orçamentação e podes também enviar mensagem direta.
+          <strong>fotos ou vídeos de referência</strong>. Podes adicionar esta peça ao
+          carrinho para pedir um orçamento conjunto ou enviá-la já diretamente.
         </p>
       </div>
 
@@ -260,11 +321,11 @@ export const CustomOrderPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Contactos (pelo menos 1 obrigatório) */}
+          {/* Contactos (pelo menos 1 obrigatório no envio direto) */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
-                Contactos * (preenche pelo menos um)
+                Contactos (obrigatório no envio direto; opcional se juntares ao carrinho)
               </label>
               <span className="text-[11px] text-slate-500">WhatsApp, Instagram ou Email</span>
             </div>
@@ -437,14 +498,28 @@ export const CustomOrderPage: React.FC = () => {
             <p className="text-xs text-slate-500">
               Sem compromisso — analisamos o pedido e enviamos proposta.
             </p>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold transition"
-            >
-              <Sparkles className="w-4 h-4 text-amber-400" />
-              <span>{submitting ? 'A enviar pedido...' : 'Enviar Pedido Personalizado'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={addingToCart || submitting}
+                onClick={handleAddCustomToCart}
+                className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-900 text-sm font-semibold transition"
+              >
+                <ShoppingBag className="w-4 h-4 text-amber-600" />
+                <span>
+                  {addingToCart ? 'A adicionar...' : 'Adicionar ao Carrinho'}
+                </span>
+              </button>
+
+              <button
+                type="submit"
+                disabled={submitting || addingToCart}
+                className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold transition"
+              >
+                <Sparkles className="w-4 h-4 text-amber-400" />
+                <span>{submitting ? 'A enviar pedido...' : 'Enviar Pedido Direto'}</span>
+              </button>
+            </div>
           </div>
         </form>
       )}
