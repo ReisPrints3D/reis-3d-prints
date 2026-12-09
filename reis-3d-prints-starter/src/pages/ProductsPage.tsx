@@ -18,18 +18,35 @@ import {
   buildWhatsAppLink,
 } from '../lib/contacts'
 
+type ProductWithSubcategory = Product & {
+  subcategory?: string | null
+}
+
+const getSubcategory = (product: Product): string => {
+  const value = (product as ProductWithSubcategory).subcategory
+  return typeof value === 'string' ? value.trim() : ''
+}
+
 export const ProductsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams()
   const initialCat = searchParams.get('categoria') || 'Todos'
+  const initialSubcat = searchParams.get('subcategoria') || 'Todas'
 
   const [selectedCategory, setSelectedCategory] = useState<string>(initialCat)
+  const [selectedSubcategory, setSelectedSubcategory] = useState<string>(
+    initialCat === 'Todos' ? 'Todas' : initialSubcat
+  )
   const [query, setQuery] = useState('')
   const [products, setProducts] = useState<Product[]>(DEMO_PRODUCTS)
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null)
 
   useEffect(() => {
     const paramCat = searchParams.get('categoria')
-    if (paramCat) setSelectedCategory(paramCat)
+    const paramSubcat = searchParams.get('subcategoria')
+    if (paramCat) {
+      setSelectedCategory(paramCat)
+      setSelectedSubcategory(paramCat === 'Todos' ? 'Todas' : paramSubcat || 'Todas')
+    }
   }, [searchParams])
 
   useEffect(() => {
@@ -63,28 +80,84 @@ export const ProductsPage: React.FC = () => {
     return Array.from(set)
   }, [products])
 
+  const subcategories = useMemo(() => {
+    if (selectedCategory === 'Todos') return []
+    const set = new Set<string>()
+    products.forEach((p) => {
+      if (p.category === selectedCategory) {
+        const sub = getSubcategory(p)
+        if (sub) set.add(sub)
+      }
+    })
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt'))
+  }, [products, selectedCategory])
+
+  useEffect(() => {
+    if (selectedCategory === 'Todos') {
+      if (selectedSubcategory !== 'Todas') setSelectedSubcategory('Todas')
+      return
+    }
+    if (
+      selectedSubcategory !== 'Todas' &&
+      subcategories.length > 0 &&
+      !subcategories.includes(selectedSubcategory)
+    ) {
+      setSelectedSubcategory('Todas')
+    }
+  }, [selectedCategory, selectedSubcategory, subcategories])
+
+  const syncUrlParams = (cat: string, subcat: string) => {
+    const next = new URLSearchParams(searchParams)
+    if (cat === 'Todos') {
+      next.delete('categoria')
+      next.delete('subcategoria')
+    } else {
+      next.set('categoria', cat)
+      if (subcat && subcat !== 'Todas') {
+        next.set('subcategoria', subcat)
+      } else {
+        next.delete('subcategoria')
+      }
+    }
+    setSearchParams(next)
+  }
+
   const filtered = useMemo(() => {
     return products.filter((p) => {
       const matchesCat =
         selectedCategory === 'Todos' || p.category === selectedCategory
+      const sub = getSubcategory(p)
+      const matchesSubcat =
+        selectedCategory === 'Todos' ||
+        selectedSubcategory === 'Todas' ||
+        sub === selectedSubcategory
       const q = query.trim().toLowerCase()
       const matchesQuery =
         !q ||
         p.name.toLowerCase().includes(q) ||
+        sub.toLowerCase().includes(q) ||
         (p.description || '').toLowerCase().includes(q) ||
         (p.materials_colors || '').toLowerCase().includes(q)
-      return matchesCat && matchesQuery
+      return matchesCat && matchesSubcat && matchesQuery
     })
-  }, [products, selectedCategory, query])
+  }, [products, selectedCategory, selectedSubcategory, query])
 
   const handleSelectCategory = (cat: string) => {
     setSelectedCategory(cat)
-    if (cat === 'Todos') {
-      searchParams.delete('categoria')
-      setSearchParams(searchParams)
-    } else {
-      setSearchParams({ categoria: cat })
-    }
+    setSelectedSubcategory('Todas')
+    syncUrlParams(cat, 'Todas')
+  }
+
+  const handleSelectSubcategory = (subcat: string) => {
+    setSelectedSubcategory(subcat)
+    syncUrlParams(selectedCategory, subcat)
+  }
+
+  const handleResetFilters = () => {
+    setQuery('')
+    setSelectedCategory('Todos')
+    setSelectedSubcategory('Todas')
+    syncUrlParams('Todos', 'Todas')
   }
 
   return (
@@ -112,34 +185,69 @@ export const ProductsPage: React.FC = () => {
         </Link>
       </div>
 
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
-        <div className="flex flex-wrap gap-2">
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => handleSelectCategory(cat)}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition ${
-                selectedCategory === cat
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
+      <div className="space-y-3">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
+          <div className="flex flex-wrap gap-2">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => handleSelectCategory(cat)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition ${
+                  selectedCategory === cat
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative w-full sm:w-64">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Pesquisar peça, cor..."
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+            />
+          </div>
         </div>
 
-        <div className="relative w-full sm:w-64">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Pesquisar peça, cor..."
-            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
-          />
-        </div>
+        {selectedCategory !== 'Todos' && subcategories.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+              Subcategoria:
+            </span>
+            <button
+              type="button"
+              onClick={() => handleSelectSubcategory('Todas')}
+              className={`px-3 py-1 rounded-full text-xs font-medium transition ${
+                selectedSubcategory === 'Todas'
+                  ? 'bg-amber-500 text-slate-950 font-semibold'
+                  : 'bg-amber-50/70 border border-amber-200/80 text-amber-900 hover:bg-amber-100'
+              }`}
+            >
+              Todas
+            </button>
+            {subcategories.map((subcat) => (
+              <button
+                key={subcat}
+                type="button"
+                onClick={() => handleSelectSubcategory(subcat)}
+                className={`px-3 py-1 rounded-full text-xs font-medium transition ${
+                  selectedSubcategory === subcat
+                    ? 'bg-amber-500 text-slate-950 font-semibold'
+                    : 'bg-amber-50/70 border border-amber-200/80 text-amber-900 hover:bg-amber-100'
+                }`}
+              >
+                {subcat}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {filtered.length === 0 ? (
@@ -149,10 +257,7 @@ export const ProductsPage: React.FC = () => {
           </p>
           <button
             type="button"
-            onClick={() => {
-              setQuery('')
-              handleSelectCategory('Todos')
-            }}
+            onClick={handleResetFilters}
             className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
           >
             Limpar filtros
@@ -160,53 +265,62 @@ export const ProductsPage: React.FC = () => {
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filtered.map((prod) => (
-            <div
-              key={prod.id}
-              onClick={() => setSelectedProduct(prod)}
-              className="group cursor-pointer bg-white border border-slate-200 hover:border-amber-400 rounded-2xl overflow-hidden transition flex flex-col justify-between"
-            >
-              <div>
-                <div className="aspect-[4/3] bg-slate-100 overflow-hidden">
-                  {prod.image_url ? (
-                    <img
-                      src={prod.image_url}
-                      alt={prod.name}
-                      className="w-full h-full object-cover group-hover:scale-103 transition duration-300"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 gap-1">
-                      <Camera className="w-6 h-6" />
-                      <span className="text-xs">Sem fotografia</span>
+          {filtered.map((prod) => {
+            const sub = getSubcategory(prod)
+            return (
+              <div
+                key={prod.id}
+                onClick={() => setSelectedProduct(prod)}
+                className="group cursor-pointer bg-white border border-slate-200 hover:border-amber-400 rounded-2xl overflow-hidden transition flex flex-col justify-between"
+              >
+                <div>
+                  <div className="aspect-[4/3] bg-slate-100 overflow-hidden">
+                    {prod.image_url ? (
+                      <img
+                        src={prod.image_url}
+                        alt={prod.name}
+                        className="w-full h-full object-cover group-hover:scale-103 transition duration-300"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 gap-1">
+                        <Camera className="w-6 h-6" />
+                        <span className="text-xs">Sem fotografia</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-4 space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-600">
+                      <span>{prod.category}</span>
+                      {sub && (
+                        <>
+                          <span className="text-slate-300">•</span>
+                          <span className="text-slate-500">{sub}</span>
+                        </>
+                      )}
                     </div>
-                  )}
+                    <h2 className="font-display text-lg font-bold text-slate-900">
+                      {prod.name}
+                    </h2>
+                    {prod.description && (
+                      <p className="text-xs text-slate-600 line-clamp-2">
+                        {prod.description}
+                      </p>
+                    )}
+                  </div>
                 </div>
 
-                <div className="p-4 space-y-1.5">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-amber-600">
-                    {prod.category}
+                <div className="px-4 pb-4 pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
+                  <span className="text-slate-500 truncate">
+                    {prod.materials_colors || 'Sob orçamento'}
                   </span>
-                  <h2 className="font-display text-lg font-bold text-slate-900">
-                    {prod.name}
-                  </h2>
-                  {prod.description && (
-                    <p className="text-xs text-slate-600 line-clamp-2">
-                      {prod.description}
-                    </p>
-                  )}
+                  <span className="font-semibold text-amber-700 shrink-0 ml-2">
+                    Pedir orçamento →
+                  </span>
                 </div>
               </div>
-
-              <div className="px-4 pb-4 pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-                <span className="text-slate-500 truncate">
-                  {prod.materials_colors || 'Sob orçamento'}
-                </span>
-                <span className="font-semibold text-amber-700 shrink-0 ml-2">
-                  Pedir orçamento →
-                </span>
-              </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       )}
 
@@ -220,9 +334,17 @@ export const ProductsPage: React.FC = () => {
             className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full overflow-hidden shadow-xl"
           >
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
-              <span className="text-xs font-bold uppercase tracking-wider text-amber-600">
-                {selectedProduct.category}
-              </span>
+              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-600">
+                <span>{selectedProduct.category}</span>
+                {getSubcategory(selectedProduct) && (
+                  <>
+                    <span className="text-slate-300">•</span>
+                    <span className="text-slate-500">
+                      {getSubcategory(selectedProduct)}
+                    </span>
+                  </>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setSelectedProduct(null)}
