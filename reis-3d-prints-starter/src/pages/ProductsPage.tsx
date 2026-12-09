@@ -187,13 +187,13 @@ export const ProductsPage: React.FC = () => {
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 space-y-8">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <span className="text-xs font-bold uppercase tracking-wider text-amber-600">
+          <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
             Exposição &amp; Catálogo
           </span>
-          <h1 className="font-display text-3xl font-bold text-slate-900 mt-1">
+          <h1 className="font-display text-3xl font-bold text-zinc-900 mt-1">
             Produtos Reis 3D Prints
           </h1>
-          <p className="text-sm text-slate-600 mt-1 max-w-2xl">
+          <p className="text-sm text-zinc-600 mt-1 max-w-2xl">
             Os preços variam conforme o tamanho, cor e nível de detalhe — adiciona peças ao
             carrinho para pedir um orçamento conjunto ou clica numa peça para ver detalhes.
           </p>
@@ -201,7 +201,7 @@ export const ProductsPage: React.FC = () => {
 
         <Link
           to="/personalizados"
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs sm:text-sm font-semibold transition self-start md:self-auto"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold transition self-start md:self-auto"
         >
           <Sparkles className="w-4 h-4" />
           <span>Pedido Personalizado</span>
@@ -218,8 +218,8 @@ export const ProductsPage: React.FC = () => {
                 onClick={() => handleSelectCategory(cat)}
                 className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition ${
                   selectedCategory === cat
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                    ? 'bg-zinc-900 text-white'
+                    : 'bg-white border border-zinc-200 text-zinc-700 hover:bg-zinc-100'
                 }`}
               >
                 {cat}
@@ -228,20 +228,20 @@ export const ProductsPage: React.FC = () => {
           </div>
 
           <div className="relative w-full sm:w-64">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Pesquisar peça, cor..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-zinc-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
             />
           </div>
         </div>
 
         {selectedCategory !== 'Todos' && subcategories.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 mr-1">
               Subcategoria:
             </span>
             <button
@@ -249,8 +249,8 @@ export const ProductsPage: React.FC = () => {
               onClick={() => handleSelectSubcategory('Todas')}
               className={`px-3 py-1 rounded-full text-xs font-medium transition ${
                 selectedSubcategory === 'Todas'
-                  ? 'bg-amber-500 text-slate-950 font-semibold'
-                  : 'bg-amber-50/70 border border-amber-200/80 text-amber-900 hover:bg-amber-100'
+                  ? 'bg-emerald-700 text-white font-semibold'
+                  : 'bg-emerald-50 border border-emerald-200 text-emerald-900 hover:bg-emerald-100'
               }`}
             >
               Todas
@@ -262,8 +262,8 @@ export const ProductsPage: React.FC = () => {
                 onClick={() => handleSelectSubcategory(subcat)}
                 className={`px-3 py-1 rounded-full text-xs font-medium transition ${
                   selectedSubcategory === subcat
-                    ? 'bg-amber-500 text-slate-950 font-semibold'
-                    : 'bg-amber-50/70 border border-amber-200/80 text-amber-900 hover:bg-amber-100'
+                    ? 'bg-emerald-700 text-white font-semibold'
+                    : 'bg-emerald-50 border border-emerald-200 text-emerald-900 hover:bg-emerald-100'
                 }`}
               >
                 {subcat}
@@ -274,14 +274,14 @@ export const ProductsPage: React.FC = () => {
       </div>
 
       {filtered.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3">
-          <p className="text-sm font-semibold text-slate-800">
+        <div className="bg-white border border-zinc-200 rounded-2xl p-10 text-center space-y-3">
+          <p className="text-sm font-semibold text-zinc-800">
             Nenhuma peça encontrada com esse filtro.
           </p>
           <button
             type="button"
             onClick={handleResetFilters}
-            className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+            className="px-4 py-2 rounded-xl bg-zinc-900 text-white text-xs font-semibold"
           >
             Limpar filtros
           </button>
@@ -295,10 +295,10 @@ export const ProductsPage: React.FC = () => {
               <div
                 key={prod.id}
                 onClick={() => setSelectedProduct(prod)}
-                className="group cursor-pointer bg-white border border-slate-200 hover:border-amber-400 rounded-2xl overflow-hidden transition flex flex-col justify-between"
+                className="group cursor-pointer bg-white border border-zinc-200 hover:border-emerald-500 rounded-2xl overflow-hidden transition flex flex-col justify-between"
               >
                 <div>
-                  <div className="aspect-[4/3] bg-slate-100 overflow-hidden">
+                  <div className="aspect-[4/3] bg-zinc-100 overflow-hidden">
                     {prod.image_url ? (
                       <img
                         src={prod.image_url}
@@ -306,7 +306,7 @@ export const ProductsPage: React.FC = () => {
                         className="w-full h-full object-cover group-hover:scale-103 transition duration-300"
                       />
                     ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 gap-1">
+                      <div className="w-full h-full flex flex-col items-center justify-center text-zinc-400 gap-1">
                         <Camera className="w-6 h-6" />
                         <span className="text-xs">Sem fotografia</span>
                       </div>
@@ -314,28 +314,28 @@ export const ProductsPage: React.FC = () => {
                   </div>
 
                   <div className="p-4 space-y-1.5">
-                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-600">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-700">
                       <span>{prod.category}</span>
                       {sub && (
                         <>
-                          <span className="text-slate-300">•</span>
-                          <span className="text-slate-500">{sub}</span>
+                          <span className="text-zinc-300">•</span>
+                          <span className="text-zinc-500">{sub}</span>
                         </>
                       )}
                     </div>
-                    <h2 className="font-display text-lg font-bold text-slate-900">
+                    <h2 className="font-display text-lg font-bold text-zinc-900">
                       {prod.name}
                     </h2>
                     {prod.description && (
-                      <p className="text-xs text-slate-600 line-clamp-2">
+                      <p className="text-xs text-zinc-600 line-clamp-2">
                         {prod.description}
                       </p>
                     )}
                   </div>
                 </div>
 
-                <div className="px-4 pb-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
-                  <span className="text-slate-500 truncate">
+                <div className="px-4 pb-4 pt-3 border-t border-zinc-100 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-zinc-500 truncate">
                     {prod.materials_colors || 'Sob orçamento'}
                   </span>
 
@@ -344,8 +344,8 @@ export const ProductsPage: React.FC = () => {
                     onClick={(e) => handleAddToCart(e, prod)}
                     className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-semibold shrink-0 transition ${
                       isAdded
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-slate-900 hover:bg-slate-800 text-white'
+                        ? 'bg-emerald-700 text-white'
+                        : 'bg-zinc-900 hover:bg-zinc-800 text-white'
                     }`}
                   >
                     {isAdded ? (
@@ -355,7 +355,7 @@ export const ProductsPage: React.FC = () => {
                       </>
                     ) : (
                       <>
-                        <Plus className="w-3.5 h-3.5 text-amber-400" />
+                        <Plus className="w-3.5 h-3.5 text-emerald-300" />
                         <span>Adicionar</span>
                       </>
                     )}
@@ -370,19 +370,19 @@ export const ProductsPage: React.FC = () => {
       {selectedProduct && (
         <div
           onClick={() => setSelectedProduct(null)}
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-2xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-2xs flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full overflow-hidden shadow-xl"
+            className="bg-white border border-zinc-200 rounded-2xl max-w-lg w-full overflow-hidden shadow-xl"
           >
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
-              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-600">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-100">
+              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-700">
                 <span>{selectedProduct.category}</span>
                 {getSubcategory(selectedProduct) && (
                   <>
-                    <span className="text-slate-300">•</span>
-                    <span className="text-slate-500">
+                    <span className="text-zinc-300">•</span>
+                    <span className="text-zinc-500">
                       {getSubcategory(selectedProduct)}
                     </span>
                   </>
@@ -391,14 +391,14 @@ export const ProductsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSelectedProduct(null)}
-                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                className="p-1 rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {selectedProduct.image_url && (
-              <div className="aspect-[16/10] bg-slate-100">
+              <div className="aspect-[16/10] bg-zinc-100">
                 <img
                   src={selectedProduct.image_url}
                   alt={selectedProduct.name}
@@ -409,16 +409,16 @@ export const ProductsPage: React.FC = () => {
 
             <div className="p-5 space-y-4">
               <div>
-                <h3 className="font-display text-xl font-bold text-slate-900">
+                <h3 className="font-display text-xl font-bold text-zinc-900">
                   {selectedProduct.name}
                 </h3>
                 {selectedProduct.materials_colors && (
-                  <p className="text-xs font-medium text-slate-500 mt-1">
+                  <p className="text-xs font-medium text-zinc-500 mt-1">
                     {selectedProduct.materials_colors}
                   </p>
                 )}
                 {selectedProduct.description && (
-                  <p className="text-sm text-slate-600 mt-2">
+                  <p className="text-sm text-zinc-600 mt-2">
                     {selectedProduct.description}
                   </p>
                 )}
@@ -430,7 +430,7 @@ export const ProductsPage: React.FC = () => {
                   handleAddToCart(e, selectedProduct)
                   setSelectedProduct(null)
                 }}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs sm:text-sm font-semibold transition"
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold transition"
               >
                 <Plus className="w-4 h-4" />
                 <span>Adicionar ao Carrinho de Orçamento</span>
@@ -443,7 +443,7 @@ export const ProductsPage: React.FC = () => {
                   )}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition"
                 >
                   <MessageCircle className="w-4 h-4" />
                   <span>WhatsApp</span>
@@ -453,7 +453,7 @@ export const ProductsPage: React.FC = () => {
                   href={BRAND_CONFIG.instagramUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold transition"
                 >
                   <Instagram className="w-4 h-4" />
                   <span>Instagram</span>
@@ -464,7 +464,7 @@ export const ProductsPage: React.FC = () => {
                     `Orçamento — ${selectedProduct.name}`,
                     `Olá Reis 3D Prints,\n\nGostava de pedir orçamento para a peça: ${selectedProduct.name}.`
                   )}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-semibold transition"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-zinc-200 hover:bg-zinc-50 text-zinc-800 text-xs font-semibold transition"
                 >
                   <Mail className="w-4 h-4" />
                   <span>Email</span>
