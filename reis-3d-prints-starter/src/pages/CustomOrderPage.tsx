@@ -206,14 +206,14 @@ export const CustomOrderPage: React.FC = () => {
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-10 space-y-8">
       <div className="space-y-2">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
-          <Sparkles className="w-3.5 h-3.5" />
+        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+          <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
           <span>Projetos à medida</span>
         </div>
-        <h1 className="font-display text-3xl font-bold text-slate-900">
+        <h1 className="font-display text-3xl font-bold text-zinc-900">
           Pedir Peça Personalizada
         </h1>
-        <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+        <p className="text-sm sm:text-base text-zinc-600 leading-relaxed">
           Explica o que tens em mente e, se quiseres, anexa{' '}
           <strong>fotos ou vídeos de referência</strong>. Podes adicionar esta peça ao
           carrinho para pedir um orçamento conjunto ou enviá-la já diretamente.
@@ -226,10 +226,10 @@ export const CustomOrderPage: React.FC = () => {
             <CheckCircle2 className="w-6 h-6" />
           </div>
           <div className="space-y-1.5">
-            <h2 className="font-display text-2xl font-bold text-slate-900">
+            <h2 className="font-display text-2xl font-bold text-zinc-900">
               Pedido registado ({submittedCode})!
             </h2>
-            <p className="text-sm text-slate-600 max-w-lg mx-auto">
+            <p className="text-sm text-zinc-600 max-w-lg mx-auto">
               Recebemos os detalhes do teu pedido personalizado. Se quiseres acelerar a
               conversa, clica num dos atalhos abaixo:
             </p>
@@ -242,7 +242,7 @@ export const CustomOrderPage: React.FC = () => {
               )}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition"
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold transition"
             >
               <MessageCircle className="w-4 h-4" />
               <span>Avisar no WhatsApp</span>
@@ -252,7 +252,7 @@ export const CustomOrderPage: React.FC = () => {
               href={BRAND_CONFIG.instagramUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition"
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-semibold transition"
             >
               <Instagram className="w-4 h-4" />
               <span>Abrir {BRAND_CONFIG.instagramHandle}</span>
@@ -270,7 +270,7 @@ export const CustomOrderPage: React.FC = () => {
               setDescription('')
               setFiles([])
             }}
-            className="text-xs font-semibold text-slate-500 hover:text-slate-800 underline"
+            className="text-xs font-semibold text-zinc-500 hover:text-zinc-800 underline"
           >
             Enviar outro pedido personalizado
           </button>
@@ -278,7 +278,7 @@ export const CustomOrderPage: React.FC = () => {
       ) : (
         <form
           onSubmit={handleSubmit}
-          className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6"
+          className="bg-white border border-zinc-200 rounded-2xl p-6 sm:p-8 space-y-6"
         >
           {errorMsg && (
             <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm">
@@ -289,7 +289,7 @@ export const CustomOrderPage: React.FC = () => {
           {/* Nome + Tipo de peça */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+              <label className="block text-xs font-bold uppercase tracking-wider text-zinc-600 mb-1.5">
                 Nome *
               </label>
               <input
@@ -298,18 +298,18 @@ export const CustomOrderPage: React.FC = () => {
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
                 placeholder="Ex: João Silva"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+              <label className="block text-xs font-bold uppercase tracking-wider text-zinc-600 mb-1.5">
                 Tipo de peça
               </label>
               <select
                 value={categoryHint}
                 onChange={(e) => setCategoryHint(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
               >
                 {BRAND_CONFIG.categories.map((cat) => (
                   <option key={cat} value={cat}>
@@ -324,15 +324,15 @@ export const CustomOrderPage: React.FC = () => {
           {/* Contactos (pelo menos 1 obrigatório no envio direto) */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+              <label className="block text-xs font-bold uppercase tracking-wider text-zinc-600">
                 Contactos (obrigatório no envio direto; opcional se juntares ao carrinho)
               </label>
-              <span className="text-[11px] text-slate-500">WhatsApp, Instagram ou Email</span>
+              <span className="text-[11px] text-zinc-500">WhatsApp, Instagram ou Email</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
                   WhatsApp
                 </label>
                 <input
@@ -340,12 +340,12 @@ export const CustomOrderPage: React.FC = () => {
                   value={whatsappContact}
                   onChange={(e) => setWhatsappContact(e.target.value)}
                   placeholder="Ex: +351 912 345 678"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
                   Instagram
                 </label>
                 <input
@@ -353,12 +353,12 @@ export const CustomOrderPage: React.FC = () => {
                   value={instagramContact}
                   onChange={(e) => setInstagramContact(e.target.value)}
                   placeholder="Ex: @teu.utilizador"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                <label className="block text-[11px] font-semibold text-zinc-600 mb-1">
                   Email
                 </label>
                 <input
@@ -366,7 +366,7 @@ export const CustomOrderPage: React.FC = () => {
                   value={emailContact}
                   onChange={(e) => setEmailContact(e.target.value)}
                   placeholder="Ex: nome@exemplo.pt"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
                 />
               </div>
             </div>
@@ -375,7 +375,7 @@ export const CustomOrderPage: React.FC = () => {
           {/* Tamanho, Cores, Material, Quantidade */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+              <label className="block text-xs font-bold uppercase tracking-wider text-zinc-600 mb-1.5">
                 Tamanho
               </label>
               <input
@@ -383,12 +383,12 @@ export const CustomOrderPage: React.FC = () => {
                 value={sizeText}
                 onChange={(e) => setSizeText(e.target.value)}
                 placeholder="Ex: ~15cm altura"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+              <label className="block text-xs font-bold uppercase tracking-wider text-zinc-600 mb-1.5">
                 Cores
               </label>
               <input
@@ -396,12 +396,12 @@ export const CustomOrderPage: React.FC = () => {
                 value={colorsText}
                 onChange={(e) => setColorsText(e.target.value)}
                 placeholder="Ex: Preto e dourado"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+              <label className="block text-xs font-bold uppercase tracking-wider text-zinc-600 mb-1.5">
                 Material
               </label>
               <input
@@ -409,12 +409,12 @@ export const CustomOrderPage: React.FC = () => {
                 value={materialText}
                 onChange={(e) => setMaterialText(e.target.value)}
                 placeholder="Ex: PLA+, Matte, PETG"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+              <label className="block text-xs font-bold uppercase tracking-wider text-zinc-600 mb-1.5">
                 Quantidade
               </label>
               <input
@@ -422,14 +422,14 @@ export const CustomOrderPage: React.FC = () => {
                 min={1}
                 value={quantity}
                 onChange={(e) => setQuantity(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
               />
             </div>
           </div>
 
           {/* Explica o que pretendes */}
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+            <label className="block text-xs font-bold uppercase tracking-wider text-zinc-600 mb-1.5">
               Explica o que pretendes *
             </label>
             <textarea
@@ -438,22 +438,22 @@ export const CustomOrderPage: React.FC = () => {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Descreve a peça, o objetivo (decoração, presente, substituição de peça...), detalhes importantes ou prazo desejado."
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
             />
           </div>
 
           {/* Photo / Video Upload */}
           <div className="space-y-3">
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+            <label className="block text-xs font-bold uppercase tracking-wider text-zinc-600">
               Anexar fotos ou vídeos de referência (até 6 ficheiros)
             </label>
 
-            <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-200 hover:border-amber-400 rounded-2xl p-6 cursor-pointer bg-[#f8f9fb] transition">
-              <Upload className="w-6 h-6 text-slate-500 mb-2" />
-              <span className="text-sm font-semibold text-slate-800">
+            <label className="flex flex-col items-center justify-center border-2 border-dashed border-zinc-200 hover:border-emerald-500 rounded-2xl p-6 cursor-pointer bg-[#f4f4f5] transition">
+              <Upload className="w-6 h-6 text-zinc-500 mb-2" />
+              <span className="text-sm font-semibold text-zinc-800">
                 Clica para selecionar fotos ou vídeos
               </span>
-              <span className="text-xs text-slate-500 mt-1">
+              <span className="text-xs text-zinc-500 mt-1">
                 JPG, PNG, WEBP, MP4, MOV · Ideal para mostrar exemplos ou medidas
               </span>
               <input
@@ -470,21 +470,21 @@ export const CustomOrderPage: React.FC = () => {
                 {files.map((file, idx) => (
                   <div
                     key={`${file.name}-${idx}`}
-                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs"
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-zinc-200 bg-zinc-50 text-xs"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       {file.type.startsWith('video/') ? (
-                        <Film className="w-4 h-4 text-amber-600 shrink-0" />
+                        <Film className="w-4 h-4 text-emerald-700 shrink-0" />
                       ) : (
-                        <ImageIcon className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <ImageIcon className="w-4 h-4 text-emerald-700 shrink-0" />
                       )}
-                      <span className="truncate font-medium text-slate-800">{file.name}</span>
+                      <span className="truncate font-medium text-zinc-800">{file.name}</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => removeFile(idx)}
                       aria-label="Remover ficheiro"
-                      className="text-slate-400 hover:text-rose-600 p-1"
+                      className="text-zinc-400 hover:text-rose-600 p-1"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -494,8 +494,8 @@ export const CustomOrderPage: React.FC = () => {
             )}
           </div>
 
-          <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-t border-slate-100">
-            <p className="text-xs text-slate-500">
+          <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-t border-zinc-100">
+            <p className="text-xs text-zinc-500">
               Sem compromisso — analisamos o pedido e enviamos proposta.
             </p>
             <div className="flex flex-wrap items-center gap-2.5">
@@ -503,9 +503,9 @@ export const CustomOrderPage: React.FC = () => {
                 type="button"
                 disabled={addingToCart || submitting}
                 onClick={handleAddCustomToCart}
-                className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-900 text-sm font-semibold transition"
+                className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-zinc-300 bg-white hover:bg-zinc-50 disabled:opacity-60 text-zinc-900 text-sm font-semibold transition"
               >
-                <ShoppingBag className="w-4 h-4 text-amber-600" />
+                <ShoppingBag className="w-4 h-4 text-emerald-700" />
                 <span>
                   {addingToCart ? 'A adicionar...' : 'Adicionar ao Carrinho'}
                 </span>
@@ -514,9 +514,9 @@ export const CustomOrderPage: React.FC = () => {
               <button
                 type="submit"
                 disabled={submitting || addingToCart}
-                className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold transition"
+                className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-sm font-semibold transition"
               >
-                <Sparkles className="w-4 h-4 text-amber-400" />
+                <Sparkles className="w-4 h-4 text-emerald-200" />
                 <span>{submitting ? 'A enviar pedido...' : 'Enviar Pedido Direto'}</span>
               </button>
             </div>
