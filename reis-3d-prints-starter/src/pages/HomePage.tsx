@@ -125,10 +125,8 @@ export const HomePage: React.FC = () => {
             </h1>
 
             <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-2xl">
-              Explora o catálogo de decoração, placas de nome, porta-chaves, personagens e
-              litofanias, ou envia a tua ideia personalizada com fotos e vídeos. Sem
-              preços fixos enganadores — falamos diretamente contigo para acertar o tamanho
-              e o acabamento ideal.
+              Explora o nosso catálogo ou partilha a ideia que tens em mente com fotos e vídeos. 
+              Falamos contigo antes de imprimir para acertar cada detalhe e criar uma peça especial à tua medida.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
