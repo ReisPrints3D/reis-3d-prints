@@ -121,7 +121,7 @@ export const HomePage: React.FC = () => {
             </div>
 
             <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-slate-900 leading-[1.1]">
-              Peças em impressão 3D feitas com detalhe para a tua ideia.
+              Ideias que ganham forma, peça a peça.
             </h1>
 
             <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-2xl">
@@ -218,14 +218,20 @@ export const HomePage: React.FC = () => {
               <span>A História da R3DP</span>
             </div>
             <h2 className="font-display text-2xl font-bold text-slate-900">
-              Do gosto pela impressão 3D para peças feitas com calma e rigor
+              Da engenharia e dos primeiros projetos até às tuas peças em 3D
             </h2>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-              A Reis 3D Prints nasceu da curiosidade e do gosto por transformar ideias em
-              objetos reais camada a camada. Entre testes, afinações e diferentes projetos
-              impressos e construídos ao longo do tempo, cada peça é preparada com
-              atenção às proporções, aos acabamentos e ao uso que vai ter — seja para
-              oferecer, decorar ou resolver uma necessidade do dia a dia.
+              A Reis 3D Prints nasceu da engenharia mecânica e da vontade de dar forma a
+              projetos próprios através da impressão 3D. Aos poucos, familiares e amigos
+              começaram a pedir peças para eles — e com o passa-palavra, os pedidos foram
+              crescendo naturalmente. Decidimos então levar o projeto a uma feira para
+              perceber o interesse do público, e o feedback foi muito positivo. Hoje, o que
+              mais nos move é ajudar cada pessoa a tirar uma ideia do papel e transformá-la
+              numa peça real, e ver a felicidade de quem recebe algo especial — seja uma
+              personagem de uma série favorita ou uma peça pensada de raiz para si. O nosso
+              compromisso é fazer sempre cada impressão o melhor possível, com a melhor
+              relação qualidade-preço, para que sintas que estás a levar para casa algo
+              sólido, bem feito e com valor.
             </p>
           </div>
           <div className="shrink-0">
