@@ -4,6 +4,9 @@ import { Instagram, Mail, Menu, MessageCircle, Sparkles, X, Lock } from 'lucide-
 import { Logo } from './Logo'
 import { BRAND_CONFIG, buildWhatsAppLink } from '../lib/contacts'
 
+const FOOTER_LOGO_TEXT =
+  'Onde as tuas ideias ganham forma. Orçamentos à medida sem compromisso.'
+
 export const PublicLayout: React.FC = () => {
   const [mobileOpen, setMobileOpen] = useState(false)
 
@@ -142,8 +145,7 @@ export const PublicLayout: React.FC = () => {
           <div className="space-y-3">
             <Logo className="h-9 w-auto text-slate-900" showSubtext />
             <p className="text-sm text-slate-600 leading-relaxed">
-              Decoração, placas de nome, porta-chaves, personagens, litofanias e peças
-              personalizadas em impressão 3D. Orçamentos à medida sem compromisso.
+              {FOOTER_LOGO_TEXT}
             </p>
           </div>
 
@@ -162,8 +164,8 @@ export const PublicLayout: React.FC = () => {
                   to="/personalizados"
                   className="inline-flex items-center gap-1.5 hover:text-slate-900 transition"
                 >
+                  <span>Pedir Peça Personalizada</span>
                   <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                  Pedir Peça Personalizada
                 </Link>
               </li>
               <li>
