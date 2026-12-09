@@ -1,35 +1,18 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
-
-@layer base {
-  body {
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
-    background-color: #f1f3f5;
-    color: #18181b;
-    -webkit-font-smoothing: antialiased;
-  }
-
-  /* Estilo base minimalista para pop-ups / modais nativos ou painéis de diálogo */
-  dialog {
-    background-color: #ffffff;
-    color: #18181b;
-    border: 1px solid #e4e4e7;
-    box-shadow: 0 12px 32px -12px rgba(24, 24, 27, 0.14);
-  }
-}
-
-@layer components {
-  /* Utilitários opcionais para manter consistência sem alterar geometrias */
-  .btn-minimal-primary {
-    @apply bg-zinc-900 text-zinc-50 hover:bg-zinc-800 border border-zinc-900 transition;
-  }
-
-  .btn-minimal-secondary {
-    @apply bg-zinc-100 text-zinc-800 hover:bg-zinc-200/80 border border-zinc-200 transition;
-  }
-
-  .modal-panel-minimal {
-    @apply bg-white text-zinc-900 border border-zinc-200 shadow-lg;
-  }
-}
+<!doctype html>
+<html lang="pt-PT">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Reis 3D Prints — Impressão 3D à medida</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
