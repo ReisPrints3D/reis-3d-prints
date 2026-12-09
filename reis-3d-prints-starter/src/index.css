@@ -5,31 +5,29 @@
 @layer base {
   body {
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
-    background-color: #f1f3f5;
+    background-color: #eef2f6;
     color: #18181b;
     -webkit-font-smoothing: antialiased;
   }
 
-  /* Estilo base minimalista para pop-ups / modais nativos ou painéis de diálogo */
   dialog {
     background-color: #ffffff;
     color: #18181b;
-    border: 1px solid #e4e4e7;
-    box-shadow: 0 12px 32px -12px rgba(24, 24, 27, 0.14);
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 12px 32px -12px rgba(3, 105, 161, 0.12);
   }
 }
 
 @layer components {
-  /* Utilitários opcionais para manter consistência sem alterar geometrias */
-  .btn-minimal-primary {
-    @apply bg-zinc-900 text-zinc-50 hover:bg-zinc-800 border border-zinc-900 transition;
+  .btn-petrol-primary {
+    @apply bg-sky-800 text-white hover:bg-sky-900 border border-sky-800 transition;
   }
 
-  .btn-minimal-secondary {
-    @apply bg-zinc-100 text-zinc-800 hover:bg-zinc-200/80 border border-zinc-200 transition;
+  .btn-petrol-dark {
+    @apply bg-zinc-900 text-white hover:bg-zinc-800 border border-zinc-900 transition;
   }
 
-  .modal-panel-minimal {
-    @apply bg-white text-zinc-900 border border-zinc-200 shadow-lg;
+  .btn-petrol-subtle {
+    @apply bg-sky-50 text-sky-900 hover:bg-sky-100 border border-sky-200 transition;
   }
 }
