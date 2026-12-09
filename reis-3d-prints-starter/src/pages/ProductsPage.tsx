@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { useSearchParams, Link } from 'react-router-dom'
 import {
   Camera,
+  Check,
   Instagram,
   Mail,
   MessageCircle,
+  Plus,
   Search,
   Sparkles,
   X,
@@ -17,6 +19,7 @@ import {
   buildMailtoLink,
   buildWhatsAppLink,
 } from '../lib/contacts'
+import { useCart } from '../lib/cart'
 
 type ProductWithSubcategory = Product & {
   subcategory?: string | null
@@ -37,6 +40,7 @@ const getSubcategory = (product: Product): string => {
 }
 
 export const ProductsPage: React.FC = () => {
+  const { addProduct } = useCart()
   const [searchParams, setSearchParams] = useSearchParams()
   const initialCat = searchParams.get('categoria') || 'Todos'
   const initialSubcat = searchParams.get('subcategoria') || 'Todas'
@@ -48,6 +52,7 @@ export const ProductsPage: React.FC = () => {
   const [query, setQuery] = useState('')
   const [products, setProducts] = useState<Product[]>(DEMO_PRODUCTS)
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null)
+  const [addedId, setAddedId] = useState<string | null>(null)
 
   useEffect(() => {
     const paramCat = searchParams.get('categoria')
@@ -169,6 +174,15 @@ export const ProductsPage: React.FC = () => {
     syncUrlParams('Todos', 'Todas')
   }
 
+  const handleAddToCart = (e: React.MouseEvent, product: Product) => {
+    e.stopPropagation()
+    addProduct(product, 1)
+    setAddedId(product.id)
+    window.setTimeout(() => {
+      setAddedId((prev) => (prev === product.id ? null : prev))
+    }, 1400)
+  }
+
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 space-y-8">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
@@ -180,13 +194,13 @@ export const ProductsPage: React.FC = () => {
             Produtos Reis 3D Prints
           </h1>
           <p className="text-sm text-slate-600 mt-1 max-w-2xl">
-            Os preços variam conforme o tamanho, cor e nível de detalhe — clica numa peça
-            para pedir orçamento direto por WhatsApp, Instagram ou Email.
+            Os preços variam conforme o tamanho, cor e nível de detalhe — adiciona peças ao
+            carrinho para pedir um orçamento conjunto ou clica numa peça para ver detalhes.
           </p>
         </div>
 
         <Link
-          to="/encomenda-personalizada"
+          to="/personalizados"
           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs sm:text-sm font-semibold transition self-start md:self-auto"
         >
           <Sparkles className="w-4 h-4" />
@@ -276,6 +290,7 @@ export const ProductsPage: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {filtered.map((prod) => {
             const sub = getSubcategory(prod)
+            const isAdded = addedId === prod.id
             return (
               <div
                 key={prod.id}
@@ -319,13 +334,32 @@ export const ProductsPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="px-4 pb-4 pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
+                <div className="px-4 pb-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
                   <span className="text-slate-500 truncate">
                     {prod.materials_colors || 'Sob orçamento'}
                   </span>
-                  <span className="font-semibold text-amber-700 shrink-0 ml-2">
-                    Pedir orçamento →
-                  </span>
+
+                  <button
+                    type="button"
+                    onClick={(e) => handleAddToCart(e, prod)}
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-semibold shrink-0 transition ${
+                      isAdded
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-900 hover:bg-slate-800 text-white'
+                    }`}
+                  >
+                    {isAdded ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Adicionado</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Adicionar</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               </div>
             )
@@ -390,7 +424,19 @@ export const ProductsPage: React.FC = () => {
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={(e) => {
+                  handleAddToCart(e, selectedProduct)
+                  setSelectedProduct(null)
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs sm:text-sm font-semibold transition"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Adicionar ao Carrinho de Orçamento</span>
+              </button>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
                 <a
                   href={buildWhatsAppLink(
                     `Olá Reis 3D Prints! Gostava de pedir orçamento para: ${selectedProduct.name}.`
