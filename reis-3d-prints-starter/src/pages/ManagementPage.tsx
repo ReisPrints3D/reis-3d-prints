@@ -49,6 +49,7 @@ import { Logo } from '../components/Logo'
 
 type ActiveTab =
   | 'dashboard'
+  | 'financial'
   | 'orders'
   | 'customers'
   | 'kanban'
@@ -63,6 +64,7 @@ type ActiveTab =
 type ProductsSubView = 'list' | 'create'
 type OrdersStatusFilter = 'pending' | 'finished' | 'all'
 type KanbanViewTab = 'active' | 'finished'
+type FinancialMovementFilter = 'all' | 'inflow' | 'outflow'
 
 const KANBAN_ACTIVE_STAGES: string[] = BRAND_CONFIG.kanbanStages.filter(
   (s) => s !== 'Finalizado'
@@ -384,6 +386,12 @@ const loadSavedArray = <T,>(key: string, fallback: T[]): T[] => {
   }
 }
 
+const extractMonthKey = (dateStr?: string | null): string => {
+  if (!dateStr) return ''
+  const match = String(dateStr).match(/^(\d{4}-\d{2})/)
+  return match ? match[1] : ''
+}
+
 export const ManagementPage: React.FC = () => {
   const [unlocked, setUnlocked] = useState<boolean>(() => {
     return sessionStorage.getItem('r3dp_gestao_ok') === '1'
@@ -405,6 +413,10 @@ export const ManagementPage: React.FC = () => {
 
   const [ordersStatusFilter, setOrdersStatusFilter] = useState<OrdersStatusFilter>('pending')
   const [kanbanViewTab, setKanbanViewTab] = useState<KanbanViewTab>('active')
+
+  const [finMovementFilter, setFinMovementFilter] =
+    useState<FinancialMovementFilter>('all')
+  const [finMonthFilter, setFinMonthFilter] = useState<string>('all')
 
   const [msgModalOrder, setMsgModalOrder] = useState<ManagedOrder | null>(null)
   const [msgTemplate, setMsgTemplate] = useState<'quote' | 'payment' | 'ready'>('quote')
@@ -870,26 +882,128 @@ export const ManagementPage: React.FC = () => {
     const fairBilled = fairSales.reduce((acc, f) => acc + (f.totalSold || 0), 0)
     const totalBilled = ordersBilled + fairBilled
 
-    const totalReceived =
-      orders
-        .filter((o) => o.payment_status === 'Pago')
-        .reduce((acc, o) => acc + (o.total_amount || 0), 0) + fairBilled
+    const ordersPaid = orders
+      .filter((o) => o.payment_status === 'Pago')
+      .reduce((acc, o) => acc + (o.total_amount || 0), 0)
+    const totalReceived = ordersPaid + fairBilled
+    const totalPendingReceivable = Math.max(0, ordersBilled - ordersPaid)
+
+    const totalPurchases = purchases.reduce((acc, p) => acc + (p.amount || 0), 0)
+    const completedPurchases = purchases
+      .filter((p) => p.status === 'Concluída')
+      .reduce((acc, p) => acc + (p.amount || 0), 0)
+    const pendingPurchases = purchases
+      .filter((p) => p.status === 'Pendente')
+      .reduce((acc, p) => acc + (p.amount || 0), 0)
 
     const ordersCosts = orders.reduce((acc, o) => acc + (o.cost_amount || 0), 0)
     const fairCosts = fairSales.reduce((acc, f) => acc + (f.fairCost || 0), 0)
-    const totalCosts = ordersCosts + fairCosts
-    const profit = totalBilled - totalCosts
+    const totalEstimatedCosts = ordersCosts + fairCosts
+
+    const profitMinusPurchases = totalBilled - totalPurchases
+    const profitMinusEstimatedCosts = totalBilled - totalEstimatedCosts
+
+    const marginMinusPurchasesPct =
+      totalBilled > 0 ? (profitMinusPurchases / totalBilled) * 100 : 0
+    const marginMinusEstimatedPct =
+      totalBilled > 0 ? (profitMinusEstimatedCosts / totalBilled) * 100 : 0
 
     return {
       activeCount: pendingOrders.length,
       inProduction,
       urgentCount,
       quotesCount,
+      ordersBilled,
+      fairBilled,
       totalBilled,
       totalReceived,
-      profit,
+      totalPendingReceivable,
+      totalPurchases,
+      completedPurchases,
+      pendingPurchases,
+      ordersCosts,
+      fairCosts,
+      totalEstimatedCosts,
+      profitMinusPurchases,
+      profitMinusEstimatedCosts,
+      marginMinusPurchasesPct,
+      marginMinusEstimatedPct,
+      profit: profitMinusEstimatedCosts,
     }
-  }, [orders, fairSales])
+  }, [orders, fairSales, purchases])
+
+  const financialMovements = useMemo(() => {
+    const entries: Array<{
+      id: string
+      type: 'inflow' | 'outflow'
+      sourceLabel: string
+      description: string
+      date: string
+      monthKey: string
+      amount: number
+      meta?: string
+    }> = []
+
+    orders.forEach((o) => {
+      const dateStr = (o.created_at || '').slice(0, 10) || o.due_date || '—'
+      entries.push({
+        id: `fin-ord-${o.id}`,
+        type: 'inflow',
+        sourceLabel: 'Encomenda',
+        description: `${o.order_code ? `${o.order_code} · ` : ''}${o.customer_name} — ${
+          o.product_name || 'Peça 3D'
+        }`,
+        date: dateStr,
+        monthKey: extractMonthKey(dateStr),
+        amount: Number(o.total_amount || 0),
+        meta: `${o.payment_status} · Custo est.: ${Number(o.cost_amount || 0).toFixed(2)} €`,
+      })
+    })
+
+    fairSales.forEach((f) => {
+      entries.push({
+        id: `fin-fair-${f.id}`,
+        type: 'inflow',
+        sourceLabel: 'Feira',
+        description: f.fairTitle,
+        date: f.date || '—',
+        monthKey: extractMonthKey(f.date),
+        amount: Number(f.totalSold || 0),
+        meta: `Custo feira: ${Number(f.fairCost || 0).toFixed(2)} €`,
+      })
+    })
+
+    purchases.forEach((p) => {
+      entries.push({
+        id: `fin-pur-${p.id}`,
+        type: 'outflow',
+        sourceLabel: 'Compra',
+        description: `${p.supplierName} — ${p.description}`,
+        date: p.date || '—',
+        monthKey: extractMonthKey(p.date),
+        amount: Number(p.amount || 0),
+        meta: p.status,
+      })
+    })
+
+    return entries.sort((a, b) => b.date.localeCompare(a.date))
+  }, [orders, fairSales, purchases])
+
+  const financialMonthOptions = useMemo(() => {
+    const set = new Set<string>()
+    financialMovements.forEach((m) => {
+      if (m.monthKey) set.add(m.monthKey)
+    })
+    return Array.from(set).sort((a, b) => b.localeCompare(a))
+  }, [financialMovements])
+
+  const filteredFinancialMovements = useMemo(() => {
+    return financialMovements.filter((m) => {
+      if (finMovementFilter !== 'all' && m.type !== finMovementFilter) return false
+      if (finMonthFilter !== 'all' && m.monthKey !== finMonthFilter) return false
+      return true
+    })
+  }, [financialMovements, finMovementFilter, finMonthFilter])
 
   const alerts = useMemo(() => {
     const pendingOrders = orders.filter((o) => !isOrderFinished(o))
@@ -2451,6 +2565,14 @@ export const ManagementPage: React.FC = () => {
             </button>
             <button
               type="button"
+              onClick={() => setTab('financial')}
+              className={navBtnClass('financial')}
+            >
+              <Wallet className="w-4 h-4 shrink-0" />
+              <span>Financeiro</span>
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 setTab('orders')
                 setShowNewOrder(true)
@@ -2864,7 +2986,7 @@ export const ManagementPage: React.FC = () => {
                   {metrics.profit.toFixed(2)} €
                 </div>
                 <span className="text-xs text-slate-500 mt-1 block">
-                  Inclui vendas de feira
+                  Faturado − Custos estimados
                 </span>
               </div>
             </div>
@@ -2919,6 +3041,247 @@ export const ManagementPage: React.FC = () => {
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
                   />
                 </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* FINANCEIRO */}
+        {tab === 'financial' && (
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h1 className="font-display text-2xl font-bold text-slate-900">
+                  Financeiro
+                </h1>
+                <p className="text-sm text-slate-500">
+                  Registo do faturado e comparação de lucro: faturado menos compras vs. faturado menos custos estimados.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Total Faturado
+                  </span>
+                  <Wallet className="w-4 h-4 text-slate-500" />
+                </div>
+                <div className="text-3xl font-display font-bold text-slate-900">
+                  {metrics.totalBilled.toFixed(2)} €
+                </div>
+                <div className="text-xs text-slate-500 space-y-0.5 pt-1 border-t border-slate-100">
+                  <div className="flex justify-between">
+                    <span>Encomendas:</span>
+                    <span className="font-semibold text-slate-700">
+                      {metrics.ordersBilled.toFixed(2)} €
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Feiras:</span>
+                    <span className="font-semibold text-slate-700">
+                      {metrics.fairBilled.toFixed(2)} €
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Recebido / Por receber:</span>
+                    <span className="font-semibold text-emerald-700">
+                      {metrics.totalReceived.toFixed(2)} €{' '}
+                      <span className="text-amber-700">
+                        / {metrics.totalPendingReceivable.toFixed(2)} €
+                      </span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Lucro (Faturado − Compras)
+                  </span>
+                  <ShoppingCart className="w-4 h-4 text-slate-600" />
+                </div>
+                <div
+                  className={`text-3xl font-display font-bold ${
+                    metrics.profitMinusPurchases >= 0
+                      ? 'text-emerald-700'
+                      : 'text-rose-600'
+                  }`}
+                >
+                  {metrics.profitMinusPurchases.toFixed(2)} €
+                </div>
+                <div className="text-xs text-slate-500 space-y-0.5 pt-1 border-t border-slate-100">
+                  <div className="flex justify-between">
+                    <span>Faturado:</span>
+                    <span className="font-semibold text-slate-700">
+                      {metrics.totalBilled.toFixed(2)} €
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Total compras:</span>
+                    <span className="font-semibold text-rose-700">
+                      −{metrics.totalPurchases.toFixed(2)} €
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Margem face ao faturado:</span>
+                    <span className="font-semibold text-slate-800">
+                      {metrics.marginMinusPurchasesPct.toFixed(1)}%
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-amber-800">
+                    Lucro (Faturado − Custos Estimados)
+                  </span>
+                  <TrendingUp className="w-4 h-4 text-amber-700" />
+                </div>
+                <div
+                  className={`text-3xl font-display font-bold ${
+                    metrics.profitMinusEstimatedCosts >= 0
+                      ? 'text-emerald-700'
+                      : 'text-rose-600'
+                  }`}
+                >
+                  {metrics.profitMinusEstimatedCosts.toFixed(2)} €
+                </div>
+                <div className="text-xs text-slate-500 space-y-0.5 pt-1 border-t border-slate-100">
+                  <div className="flex justify-between">
+                    <span>Faturado:</span>
+                    <span className="font-semibold text-slate-700">
+                      {metrics.totalBilled.toFixed(2)} €
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Custos estimados:</span>
+                    <span className="font-semibold text-amber-800">
+                      −{metrics.totalEstimatedCosts.toFixed(2)} €
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Margem face ao faturado:</span>
+                    <span className="font-semibold text-slate-800">
+                      {metrics.marginMinusEstimatedPct.toFixed(1)}%
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-base font-bold text-slate-900">
+                    Extrato de Movimentos
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {filteredFinancialMovements.length} registo(s) visível(eis)
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex rounded-xl bg-slate-100 p-1 gap-1">
+                    {(
+                      [
+                        ['all', 'Todos'],
+                        ['inflow', 'Entradas'],
+                        ['outflow', 'Compras'],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setFinMovementFilter(id)}
+                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
+                          finMovementFilter === id
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <select
+                    value={finMonthFilter}
+                    onChange={(e) => setFinMonthFilter(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold"
+                  >
+                    <option value="all">Todos os meses</option>
+                    {financialMonthOptions.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse min-w-[700px]">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      <th className="py-3 px-3">Data</th>
+                      <th className="py-3 px-3">Tipo</th>
+                      <th className="py-3 px-3">Descrição</th>
+                      <th className="py-3 px-3">Detalhe</th>
+                      <th className="py-3 px-3 text-right">Valor</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {filteredFinancialMovements.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={5}
+                          className="py-6 px-3 text-center text-xs text-slate-500"
+                        >
+                          Sem movimentos para os filtros selecionados.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredFinancialMovements.map((m) => (
+                        <tr key={m.id} className="hover:bg-slate-50/70">
+                          <td className="py-3 px-3 font-mono text-xs text-slate-600">
+                            {m.date}
+                          </td>
+                          <td className="py-3 px-3">
+                            <span
+                              className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
+                                m.type === 'inflow'
+                                  ? 'bg-emerald-50 text-emerald-800'
+                                  : 'bg-rose-50 text-rose-800'
+                              }`}
+                            >
+                              {m.sourceLabel}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 font-medium text-slate-900">
+                            {m.description}
+                          </td>
+                          <td className="py-3 px-3 text-xs text-slate-500">
+                            {m.meta || '—'}
+                          </td>
+                          <td
+                            className={`py-3 px-3 text-right font-bold ${
+                              m.type === 'inflow'
+                                ? 'text-emerald-700'
+                                : 'text-rose-700'
+                            }`}
+                          >
+                            {m.type === 'inflow' ? '+' : '−'}
+                            {m.amount.toFixed(2)} €
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
           </div>
@@ -5961,9 +6324,9 @@ export const ManagementPage: React.FC = () => {
                 <div className="flex justify-end">
                   <button
                     type="submit"
-                    className="px-5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+                    className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold"
                   >
-                    Guardar Compra
+                    Registar Compra
                   </button>
                 </div>
               </form>
@@ -5973,12 +6336,12 @@ export const ManagementPage: React.FC = () => {
               <div className="bg-white border-2 border-slate-900 rounded-2xl p-5 space-y-4">
                 <div className="flex items-center justify-between">
                   <h2 className="font-display text-base font-bold text-slate-900">
-                    Alterar Compra
+                    Editar Compra
                   </h2>
                   <button
                     type="button"
                     onClick={() => setEditingPurchaseId(null)}
-                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -6003,7 +6366,8 @@ export const ManagementPage: React.FC = () => {
                           className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
                         />
                       </div>
-                      <div>
+
+                      <div className="lg:col-span-2">
                         <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                           Descrição *
                         </label>
@@ -6015,18 +6379,7 @@ export const ManagementPage: React.FC = () => {
                           className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
                         />
                       </div>
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                          Total (€)
-                        </label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          value={editPurAmount}
-                          onChange={(e) => setEditPurAmount(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                        />
-                      </div>
+
                       <div>
                         <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                           Data
@@ -6038,6 +6391,20 @@ export const ManagementPage: React.FC = () => {
                           className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
                         />
                       </div>
+
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                          Preço Total (€)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editPurAmount}
+                          onChange={(e) => setEditPurAmount(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+
                       <div>
                         <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                           Estado
@@ -6055,7 +6422,8 @@ export const ManagementPage: React.FC = () => {
                           <option value="Concluída">Concluída</option>
                         </select>
                       </div>
-                      <div className="sm:col-span-2 lg:col-span-5 flex justify-end gap-2">
+
+                      <div className="sm:col-span-2 lg:col-span-4 flex justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => setEditingPurchaseId(null)}
@@ -6075,49 +6443,62 @@ export const ManagementPage: React.FC = () => {
               </div>
             )}
 
-            <div className="space-y-3">
-              {purchases.map((pur) => (
-                <div
-                  key={pur.id}
-                  className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                >
-                  <div>
-                    <div className="font-bold text-sm text-slate-900">
-                      {pur.description}
-                    </div>
-                    <div className="text-xs text-slate-500">
-                      {pur.supplierName} · {pur.date}
-                      {(pur.lines || []).length > 0
-                        ? ` · ${pur.lines!.length} linha(s)`
-                        : ''}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                      {pur.status}
-                    </span>
-                    <span className="font-bold text-sm text-slate-900 mr-1">
-                      {pur.amount.toFixed(2)} €
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => startEditingPurchase(pur)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                      <span>Editar</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeletePurchase(pur)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50/50 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Eliminar</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
+            <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
+              <table className="w-full text-left border-collapse min-w-[780px]">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    <th className="py-3.5 px-4">Data</th>
+                    <th className="py-3.5 px-4">Fornecedor</th>
+                    <th className="py-3.5 px-4">Descrição</th>
+                    <th className="py-3.5 px-4">Estado</th>
+                    <th className="py-3.5 px-4 text-right">Valor</th>
+                    <th className="py-3.5 px-4 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {purchases.map((p) => (
+                    <tr key={p.id} className="hover:bg-slate-50/70">
+                      <td className="py-3 px-4 text-xs text-slate-500">{p.date}</td>
+                      <td className="py-3 px-4 font-semibold text-slate-900">
+                        {p.supplierName}
+                      </td>
+                      <td className="py-3 px-4 text-slate-700">{p.description}</td>
+                      <td className="py-3 px-4">
+                        <span
+                          className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
+                            p.status === 'Concluída'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-amber-50 text-amber-800'
+                          }`}
+                        >
+                          {p.status}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right font-semibold text-slate-900">
+                        {p.amount.toFixed(2)} €
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-1">
+                        <button
+                          type="button"
+                          onClick={() => startEditingPurchase(p)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Editar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePurchase(p)}
+                          title="Eliminar compra"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         )}
@@ -6127,10 +6508,10 @@ export const ManagementPage: React.FC = () => {
           <div className="space-y-6">
             <div>
               <h1 className="font-display text-2xl font-bold text-slate-900">
-                Notícias da Página Inicial
+                Notícias &amp; Novidades (Página Inicial)
               </h1>
               <p className="text-sm text-slate-500">
-                Cria, edita ou oculta novidades e avisos apresentados na Página Inicial.
+                Publica novidades, promoções ou feiras na página inicial do site.
               </p>
             </div>
 
@@ -6138,75 +6519,93 @@ export const ManagementPage: React.FC = () => {
               onSubmit={handleAddNews}
               className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4"
             >
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <input
-                  type="text"
-                  required
-                  value={newNewsTitle}
-                  onChange={(e) => setNewNewsTitle(e.target.value)}
-                  placeholder="Título da notícia *"
-                  className="sm:col-span-2 px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-                />
-                <input
-                  type="text"
-                  value={newNewsTag}
-                  onChange={(e) => setNewNewsTag(e.target.value)}
-                  placeholder="Etiqueta"
-                  className="px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-                <div className="space-y-2">
-                  <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold cursor-pointer">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>
-                      {uploadingNewsImg ? 'A enviar foto...' : 'Carregar imagem do PC'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      disabled={uploadingNewsImg}
-                      onChange={handleNewNewsImageUpload}
-                      className="hidden"
-                    />
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Título da Notícia *
                   </label>
                   <input
                     type="text"
-                    value={newNewsImg}
-                    onChange={(e) => setNewNewsImg(e.target.value)}
-                    placeholder="URL da imagem (opcional)"
+                    required
+                    value={newNewsTitle}
+                    onChange={(e) => setNewNewsTitle(e.target.value)}
+                    placeholder="Ex: Estaremos na Feira de Natal este fim de semana"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
                   />
                 </div>
 
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Etiqueta / Tag
+                  </label>
+                  <input
+                    type="text"
+                    value={newNewsTag}
+                    onChange={(e) => setNewNewsTag(e.target.value)}
+                    placeholder="Novidade, Feira, Promoção..."
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Imagem da Notícia (opcional)
+                    </label>
+                    <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-800 cursor-pointer">
+                      <Upload className="w-3 h-3" />
+                      <span>{uploadingNewsImg ? 'A enviar...' : 'Foto do PC'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadingNewsImg}
+                        onChange={handleNewNewsImageUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    value={newNewsImg}
+                    onChange={(e) => setNewNewsImg(e.target.value)}
+                    placeholder="URL da foto ou carrega do PC"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Resumo / Texto *
+                </label>
                 <textarea
                   rows={2}
                   required
                   value={newNewsSummary}
                   onChange={(e) => setNewNewsSummary(e.target.value)}
-                  placeholder="Resumo da notícia *"
+                  placeholder="Escreve a novidade que vai aparecer na página inicial..."
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
 
-              <div className="flex items-center justify-between">
-                <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={newNewsActive}
                     onChange={(e) => setNewNewsActive(e.target.checked)}
+                    className="rounded border-slate-300"
                   />
-                  <span>Publicar na Página Inicial</span>
+                  <span>Publicar imediatamente na Página Inicial</span>
                 </label>
 
                 <button
                   type="submit"
                   disabled={savingNews || uploadingNewsImg}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition disabled:opacity-60"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>Guardar Notícia</span>
+                  <span>{savingNews ? 'A publicar...' : 'Publicar Notícia'}</span>
                 </button>
               </div>
             </form>
@@ -6215,29 +6614,41 @@ export const ManagementPage: React.FC = () => {
               {newsList.map((item) => (
                 <div
                   key={item.id}
-                  className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2"
+                  className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col justify-between gap-3"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800">
-                      {item.tag || 'Novidade'}
-                    </span>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800">
+                        {item.tag || 'Novidade'}
+                      </span>
+                      <span
+                        className={`text-xs font-semibold ${
+                          item.active ? 'text-emerald-700' : 'text-slate-400'
+                        }`}
+                      >
+                        {item.active ? 'Ativa na Home' : 'Oculta'}
+                      </span>
+                    </div>
+                    <h3 className="font-display text-base font-bold text-slate-900">
+                      {item.title}
+                    </h3>
+                    <p className="text-xs text-slate-600 leading-relaxed">{item.summary}</p>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                     <button
                       type="button"
                       onClick={() => toggleNewsActive(item)}
-                      className="text-xs font-semibold text-slate-600"
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
-                      {item.active ? 'Ativa' : 'Oculta'}
+                      {item.active ? 'Ocultar' : 'Ativar'}
                     </button>
-                  </div>
-                  <h3 className="font-bold text-slate-900 text-sm">{item.title}</h3>
-                  <p className="text-xs text-slate-600">{item.summary}</p>
-                  <div className="flex justify-end gap-1 pt-2 border-t border-slate-100">
                     <button
                       type="button"
                       onClick={() => handleDeleteNews(item)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
