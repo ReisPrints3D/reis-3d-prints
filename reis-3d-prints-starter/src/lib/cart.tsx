@@ -3,6 +3,8 @@ import { supabase, isSupabaseConfigured } from './supabase'
 import { AttachmentItem, Product } from './types'
 import { buildMailtoLink, buildWhatsAppLink } from './contacts'
 
+export const QUOTE_RESPONSE_SLA = 'até 3 dias úteis'
+
 export interface CatalogCartItem {
   kind: 'product'
   id: string
@@ -147,7 +149,10 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }
 
   const buildSummaryText = (input?: Partial<SubmitCartOrderInput>): string => {
-    const lines: string[] = ['Pedido de Orçamento — Reis 3D Prints']
+    const lines: string[] = [
+      'Lista para orçamento — Reis 3D Prints',
+      `Tempo estimado de resposta: ${QUOTE_RESPONSE_SLA}`,
+    ]
 
     if (input?.customerName?.trim()) {
       lines.push(`Cliente: ${input.customerName.trim()}`)
