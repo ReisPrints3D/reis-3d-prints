@@ -61,6 +61,62 @@ interface CartContextValue {
 
 const STORAGE_KEY = 'r3dp_cart_items_v1'
 const CART_UPDATED_EVENT = 'r3dp:cart-updated'
+const LAST_ORDER_SEQ_KEY = 'r3dp_last_order_seq_v1'
+
+const formatOrderCode = (seqNumber: number): string => {
+  const safeNum = Math.max(1, Math.floor(seqNumber))
+  return `R3DP-${String(safeNum).padStart(4, '0')}`
+}
+
+const extractSeqFromCode = (code?: string | null): number => {
+  if (!code) return 0
+  const match = String(code).trim().match(/^R3DP-(\d+)$/i)
+  if (!match) return 0
+  const parsed = parseInt(match[1], 10)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+}
+
+const readStoredLastSeq = (): number => {
+  try {
+    const raw = localStorage.getItem(LAST_ORDER_SEQ_KEY)
+    const parsed = raw ? parseInt(raw, 10) : 0
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+  } catch {
+    return 0
+  }
+}
+
+const writeStoredLastSeq = (seq: number): void => {
+  try {
+    localStorage.setItem(LAST_ORDER_SEQ_KEY, String(Math.max(0, seq)))
+  } catch {
+    // Ignora falhas de armazenamento local
+  }
+}
+
+const generateNextOrderCode = async (): Promise<string> => {
+  let maxSeq = readStoredLastSeq()
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await supabase.from('orders').select('order_code')
+      if (!error && Array.isArray(data)) {
+        for (const row of data as Array<{ order_code?: string | null }>) {
+          const seq = extractSeqFromCode(row.order_code)
+          if (seq > maxSeq) {
+            maxSeq = seq
+          }
+        }
+      }
+    } catch {
+      // Se falhar a leitura, mantém o último número local conhecido
+    }
+  }
+
+  const nextSeq = maxSeq + 1
+  writeStoredLastSeq(nextSeq)
+  return formatOrderCode(nextSeq)
+}
 
 const readItemsFromStorage = (): CartItem[] => {
   try {
@@ -297,7 +353,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .filter(Boolean)
       .join(' · ')
 
-    const orderCode = `R3DP-${String(Math.floor(1000 + Math.random() * 9000))}`
+    const orderCode = await generateNextOrderCode()
     const summaryText = buildSummaryText(input)
 
     const allAttachments: AttachmentItem[] = currentItems.flatMap((it) =>
