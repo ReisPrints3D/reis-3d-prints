@@ -24,6 +24,7 @@ import {
   buildMailtoLink,
   buildWhatsAppLink,
 } from '../lib/contacts'
+import { useCart } from '../lib/cart'
 
 type SortOption = 'custom' | 'name_asc' | 'name_desc' | 'category'
 
@@ -46,6 +47,7 @@ interface QuoteCartItem {
 
 const LS_PRODUCT_ORDER_KEY = 'r3dp_product_sort_order_v1'
 const LS_QUOTE_CART_KEY = 'r3dp_quote_cart_v1'
+const QUOTE_CART_EVENT = 'r3dp:quote-cart-changed'
 
 const getSubcategory = (p: CatalogProductItem): string =>
   (p.subcategory || p.sub_category || '').trim()
@@ -61,7 +63,7 @@ const loadLocalOrderMap = (): Record<string, number> => {
   }
 }
 
-const loadSavedQuoteCart = (): QuoteCartItem[] => {
+const readQuoteCartStorage = (): QuoteCartItem[] => {
   try {
     const raw = localStorage.getItem(LS_QUOTE_CART_KEY)
     if (!raw) return []
@@ -69,6 +71,15 @@ const loadSavedQuoteCart = (): QuoteCartItem[] => {
     return Array.isArray(parsed) ? parsed : []
   } catch {
     return []
+  }
+}
+
+const writeQuoteCartStorage = (items: QuoteCartItem[]): void => {
+  try {
+    localStorage.setItem(LS_QUOTE_CART_KEY, JSON.stringify(items))
+    window.dispatchEvent(new CustomEvent(QUOTE_CART_EVENT, { detail: items }))
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -99,6 +110,17 @@ export const ProductsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams()
   const initialCat = searchParams.get('categoria') || 'Todos'
 
+  const cartContext = useCart() as {
+    items?: QuoteCartItem[]
+    totalCount?: number
+    isOpen?: boolean
+    setIsOpen?: (open: boolean) => void
+    addItem?: (item: QuoteCartItem) => void
+    updateQty?: (productId: string, delta: number) => void
+    removeItem?: (productId: string) => void
+    clearCart?: () => void
+  }
+
   const [selectedCategory, setSelectedCategory] = useState<string>(initialCat)
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>('Todas')
   const [sortBy, setSortBy] = useState<SortOption>('custom')
@@ -110,21 +132,49 @@ export const ProductsPage: React.FC = () => {
     useState<CatalogProductItem | null>(null)
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({})
 
-  const [quoteCart, setQuoteCart] = useState<QuoteCartItem[]>(() =>
-    loadSavedQuoteCart()
+  const [localCart, setLocalCart] = useState<QuoteCartItem[]>(() =>
+    readQuoteCartStorage()
   )
   const [quoteNotes, setQuoteNotes] = useState('')
-  const [quoteDrawerOpen, setQuoteDrawerOpen] = useState(false)
+  const [localDrawerOpen, setLocalDrawerOpen] = useState(false)
   const [recentlyAddedId, setRecentlyAddedId] = useState<string | null>(null)
   const [copiedSummary, setCopiedSummary] = useState(false)
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(LS_QUOTE_CART_KEY, JSON.stringify(quoteCart))
-    } catch {
-      // ignore storage errors
+  const quoteCart: QuoteCartItem[] = Array.isArray(cartContext?.items)
+    ? cartContext.items
+    : localCart
+
+  const isQuoteOpen =
+    typeof cartContext?.isOpen === 'boolean'
+      ? cartContext.isOpen
+      : localDrawerOpen
+
+  const setQuoteOpen = (open: boolean) => {
+    setLocalDrawerOpen(open)
+    if (typeof cartContext?.setIsOpen === 'function') {
+      cartContext.setIsOpen(open)
     }
-  }, [quoteCart])
+  }
+
+  const syncQuoteCart = (
+    updater: (prev: QuoteCartItem[]) => QuoteCartItem[]
+  ) => {
+    const next = updater(quoteCart)
+    setLocalCart(next)
+    writeQuoteCartStorage(next)
+  }
+
+  useEffect(() => {
+    const handleSync = () => {
+      setLocalCart(readQuoteCartStorage())
+    }
+    window.addEventListener(QUOTE_CART_EVENT, handleSync)
+    window.addEventListener('storage', handleSync)
+    return () => {
+      window.removeEventListener(QUOTE_CART_EVENT, handleSync)
+      window.removeEventListener('storage', handleSync)
+    }
+  }, [])
 
   useEffect(() => {
     const paramCat = searchParams.get('categoria')
@@ -257,10 +307,12 @@ export const ProductsPage: React.FC = () => {
     sortBy,
   ])
 
-  const totalQuoteUnits = useMemo(
-    () => quoteCart.reduce((acc, item) => acc + Math.max(1, item.qty), 0),
-    [quoteCart]
-  )
+  const totalQuoteUnits = useMemo(() => {
+    if (typeof cartContext?.totalCount === 'number') {
+      return cartContext.totalCount
+    }
+    return quoteCart.reduce((acc, item) => acc + Math.max(1, item.qty), 0)
+  }, [cartContext?.totalCount, quoteCart])
 
   const handleSelectCategory = (cat: string) => {
     setSelectedCategory(cat)
@@ -275,24 +327,27 @@ export const ProductsPage: React.FC = () => {
 
   const addProductToQuote = (prod: CatalogProductItem, openDrawer = false) => {
     const sub = getSubcategory(prod)
-    setQuoteCart((prev) => {
+    const newItem: QuoteCartItem = {
+      productId: prod.id,
+      name: prod.name,
+      category: prod.category,
+      subcategory: sub || undefined,
+      materialsColors: prod.materials_colors,
+      qty: 1,
+    }
+
+    if (typeof cartContext?.addItem === 'function') {
+      cartContext.addItem(newItem)
+    }
+
+    syncQuoteCart((prev) => {
       const idx = prev.findIndex((i) => i.productId === prod.id)
       if (idx >= 0) {
         return prev.map((item, i) =>
           i === idx ? { ...item, qty: item.qty + 1 } : item
         )
       }
-      return [
-        ...prev,
-        {
-          productId: prod.id,
-          name: prod.name,
-          category: prod.category,
-          subcategory: sub || undefined,
-          materialsColors: prod.materials_colors,
-          qty: 1,
-        },
-      ]
+      return [...prev, newItem]
     })
 
     setRecentlyAddedId(prod.id)
@@ -301,12 +356,15 @@ export const ProductsPage: React.FC = () => {
     }, 1400)
 
     if (openDrawer) {
-      setQuoteDrawerOpen(true)
+      setQuoteOpen(true)
     }
   }
 
   const updateCartItemQty = (productId: string, delta: number) => {
-    setQuoteCart((prev) =>
+    if (typeof cartContext?.updateQty === 'function') {
+      cartContext.updateQty(productId, delta)
+    }
+    syncQuoteCart((prev) =>
       prev
         .map((item) =>
           item.productId === productId
@@ -318,11 +376,17 @@ export const ProductsPage: React.FC = () => {
   }
 
   const removeCartItem = (productId: string) => {
-    setQuoteCart((prev) => prev.filter((item) => item.productId !== productId))
+    if (typeof cartContext?.removeItem === 'function') {
+      cartContext.removeItem(productId)
+    }
+    syncQuoteCart((prev) => prev.filter((item) => item.productId !== productId))
   }
 
   const clearQuoteCart = () => {
-    setQuoteCart([])
+    if (typeof cartContext?.clearCart === 'function') {
+      cartContext.clearCart()
+    }
+    syncQuoteCart(() => [])
     setQuoteNotes('')
   }
 
@@ -401,7 +465,7 @@ export const ProductsPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setQuoteDrawerOpen(true)}
+            onClick={() => setQuoteOpen(true)}
             className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold transition shrink-0"
           >
             <ShoppingBag className="w-4 h-4 text-amber-400" />
@@ -583,7 +647,7 @@ export const ProductsPage: React.FC = () => {
       )}
 
       {/* Barra flutuante quando existem produtos na lista de orçamento */}
-      {quoteCart.length > 0 && !quoteDrawerOpen && (
+      {quoteCart.length > 0 && !isQuoteOpen && (
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-xl bg-slate-900 text-white rounded-2xl px-4 py-3 shadow-xl border border-slate-700/80 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center font-bold text-sm shrink-0">
@@ -602,7 +666,7 @@ export const ProductsPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setQuoteDrawerOpen(true)}
+            onClick={() => setQuoteOpen(true)}
             className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold shrink-0 transition"
           >
             Ver pedido →
@@ -610,10 +674,10 @@ export const ProductsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Gaveta / Modal do carrinho de orçamento com múltiplos produtos */}
-      {quoteDrawerOpen && (
+      {/* Gaveta do carrinho de orçamento com múltiplos produtos */}
+      {isQuoteOpen && (
         <div
-          onClick={() => setQuoteDrawerOpen(false)}
+          onClick={() => setQuoteOpen(false)}
           className="fixed inset-0 z-50 bg-slate-950/50 flex justify-end"
         >
           <div
@@ -635,7 +699,7 @@ export const ProductsPage: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setQuoteDrawerOpen(false)}
+                onClick={() => setQuoteOpen(false)}
                 className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
               >
                 <X className="w-4 h-4" />
