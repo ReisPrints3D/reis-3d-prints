@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { supabase, isSupabaseConfigured } from './supabase'
 import { AttachmentItem, Product } from './types'
-import { BRAND_CONFIG, buildMailtoLink, buildWhatsAppLink } from './contacts'
+import { buildMailtoLink, buildWhatsAppLink } from './contacts'
 
 export interface CatalogCartItem {
   kind: 'product'
@@ -53,6 +53,7 @@ interface CartContextValue {
   removeItem: (itemId: string) => void
   clearCart: () => void
   buildSummaryText: (input?: Partial<SubmitCartOrderInput>) => string
+  copySummaryToClipboard: (input?: Partial<SubmitCartOrderInput>) => Promise<boolean>
   submitOrder: (input: SubmitCartOrderInput) => Promise<SubmittedCartResult>
 }
 
@@ -200,6 +201,34 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return lines.join('\n')
   }
 
+  const copySummaryToClipboard = async (
+    input?: Partial<SubmitCartOrderInput>
+  ): Promise<boolean> => {
+    const text = buildSummaryText(input)
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text)
+        return true
+      }
+    } catch {
+      // Fallback para ambientes sem permissão direta de clipboard
+    }
+    try {
+      const textarea = document.createElement('textarea')
+      textarea.value = text
+      textarea.setAttribute('readonly', '')
+      textarea.style.position = 'fixed'
+      textarea.style.opacity = '0'
+      document.body.appendChild(textarea)
+      textarea.select()
+      const ok = document.execCommand('copy')
+      document.body.removeChild(textarea)
+      return ok
+    } catch {
+      return false
+    }
+  }
+
   const submitOrder = async (input: SubmitCartOrderInput): Promise<SubmittedCartResult> => {
     const wa = input.whatsapp?.trim() || ''
     const ig = input.instagram?.trim() || ''
@@ -285,6 +314,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       removeItem,
       clearCart,
       buildSummaryText,
+      copySummaryToClipboard,
       submitOrder,
     }),
     [items, totalCount, isOpen]
