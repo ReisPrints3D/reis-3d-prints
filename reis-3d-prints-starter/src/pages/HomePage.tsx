@@ -63,7 +63,27 @@ const DEFAULT_NEWS: NewsRecord[] = [
 ]
 
 const formatNewsDate = (item: NewsRecord): string => {
-  if (item.date) return item.date
+  const rawDate = (item.date || '').trim()
+  if (rawDate) {
+    // Se vier no formato YYYY-MM-DD, formata em pt-PT; caso contrário mantém texto livre (ex: "12–14 Jun" ou "Em breve")
+    const isoMatch = rawDate.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+    if (isoMatch) {
+      const parsed = new Date(
+        Number(isoMatch[1]),
+        Number(isoMatch[2]) - 1,
+        Number(isoMatch[3])
+      )
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toLocaleDateString('pt-PT', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })
+      }
+    }
+    return rawDate
+  }
+
   if (item.created_at) {
     const parsed = new Date(item.created_at)
     if (!Number.isNaN(parsed.getTime())) {
@@ -74,6 +94,7 @@ const formatNewsDate = (item: NewsRecord): string => {
       })
     }
   }
+
   return 'Novidades R3DP'
 }
 
