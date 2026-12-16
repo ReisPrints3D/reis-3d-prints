@@ -60,59 +60,99 @@ interface CartContextValue {
 }
 
 const STORAGE_KEY = 'r3dp_cart_items_v1'
+const CART_UPDATED_EVENT = 'r3dp:cart-updated'
+
+const readItemsFromStorage = (): CartItem[] => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (it): it is CartItem =>
+        Boolean(it) &&
+        typeof it === 'object' &&
+        (it.kind === 'product' || it.kind === 'custom') &&
+        typeof it.id === 'string'
+    )
+  } catch {
+    return []
+  }
+}
+
+const writeItemsToStorage = (nextItems: CartItem[]): void => {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(nextItems))
+    window.dispatchEvent(new CustomEvent(CART_UPDATED_EVENT, { detail: nextItems }))
+  } catch {
+    // Ignora falhas de armazenamento local
+  }
+}
 
 const CartContext = createContext<CartContextValue | null>(null)
 
 export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [items, setItems] = useState<CartItem[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY)
-      if (!raw) return []
-      const parsed = JSON.parse(raw)
-      return Array.isArray(parsed) ? parsed : []
-    } catch {
-      return []
-    }
-  })
+  const [items, setItems] = useState<CartItem[]>(() => readItemsFromStorage())
+  const [isOpen, setIsOpenState] = useState(false)
 
-  const [isOpen, setIsOpen] = useState(false)
+  const setIsOpen = (open: boolean) => {
+    if (open) {
+      setItems(readItemsFromStorage())
+    }
+    setIsOpenState(open)
+  }
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(items))
-    } catch {
-      // Ignora falhas de armazenamento local
+    const handleSync = () => {
+      setItems(readItemsFromStorage())
     }
-  }, [items])
+    window.addEventListener(CART_UPDATED_EVENT, handleSync)
+    window.addEventListener('storage', handleSync)
+    return () => {
+      window.removeEventListener(CART_UPDATED_EVENT, handleSync)
+      window.removeEventListener('storage', handleSync)
+    }
+  }, [])
+
+  const updateStateAndStorage = (updater: (prev: CartItem[]) => CartItem[]) => {
+    setItems((prev) => {
+      const current = prev.length > 0 ? prev : readItemsFromStorage()
+      const next = updater(current)
+      writeItemsToStorage(next)
+      return next
+    })
+  }
 
   const totalCount = useMemo(
-    () => items.reduce((sum, item) => sum + Math.max(1, item.quantity || 1), 0),
+    () => items.reduce((sum, item) => sum + Math.max(1, Number(item.quantity) || 1), 0),
     [items]
   )
 
   const addProduct = (product: Product, quantity = 1, notes?: string) => {
-    const qty = Math.max(1, quantity)
+    const qty = Math.max(1, Number(quantity) || 1)
     const cleanNotes = notes?.trim() || ''
 
-    setItems((prev) => {
+    updateStateAndStorage((prev) => {
       const existingIndex = prev.findIndex(
         (it) =>
           it.kind === 'product' &&
-          it.product.id === product.id &&
+          it.product?.id === product.id &&
           (it.notes || '') === cleanNotes
       )
+
       if (existingIndex >= 0) {
         const next = [...prev]
         const current = next[existingIndex] as CatalogCartItem
         next[existingIndex] = {
           ...current,
-          quantity: current.quantity + qty,
+          quantity: Math.max(1, Number(current.quantity) || 1) + qty,
         }
         return next
       }
+
       const newItem: CatalogCartItem = {
         kind: 'product',
-        id: `prod-${product.id}-${Date.now()}`,
+        id: `prod-${product.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         product,
         quantity: qty,
         notes: cleanNotes || undefined,
@@ -125,9 +165,9 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const newItem: CustomCartItem = {
       ...item,
       kind: 'custom',
-      quantity: Math.max(1, item.quantity || 1),
+      quantity: Math.max(1, Number(item.quantity) || 1),
     }
-    setItems((prev) => [...prev, newItem])
+    updateStateAndStorage((prev) => [...prev, newItem])
   }
 
   const updateQuantity = (itemId: string, quantity: number) => {
@@ -135,20 +175,23 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       removeItem(itemId)
       return
     }
-    setItems((prev) =>
-      prev.map((it) => (it.id === itemId ? { ...it, quantity: Math.max(1, quantity) } : it))
+    updateStateAndStorage((prev) =>
+      prev.map((it) =>
+        it.id === itemId ? { ...it, quantity: Math.max(1, Number(quantity) || 1) } : it
+      )
     )
   }
 
   const removeItem = (itemId: string) => {
-    setItems((prev) => prev.filter((it) => it.id !== itemId))
+    updateStateAndStorage((prev) => prev.filter((it) => it.id !== itemId))
   }
 
   const clearCart = () => {
-    setItems([])
+    updateStateAndStorage(() => [])
   }
 
   const buildSummaryText = (input?: Partial<SubmitCartOrderInput>): string => {
+    const currentItems = items.length > 0 ? items : readItemsFromStorage()
     const lines: string[] = [
       'Lista para orçamento — Reis 3D Prints',
       `Tempo estimado de resposta: ${QUOTE_RESPONSE_SLA}`,
@@ -171,7 +214,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     lines.push('')
     lines.push('Itens solicitados:')
 
-    items.forEach((item, idx) => {
+    currentItems.forEach((item, idx) => {
       if (item.kind === 'product') {
         const meta = [
           `Catálogo (${item.product.category})`,
@@ -235,6 +278,12 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }
 
   const submitOrder = async (input: SubmitCartOrderInput): Promise<SubmittedCartResult> => {
+    const currentItems = items.length > 0 ? items : readItemsFromStorage()
+    const currentCount = currentItems.reduce(
+      (sum, item) => sum + Math.max(1, Number(item.quantity) || 1),
+      0
+    )
+
     const wa = input.whatsapp?.trim() || ''
     const ig = input.instagram?.trim() || ''
     const em = input.email?.trim() || ''
@@ -251,17 +300,17 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const orderCode = `R3DP-${String(Math.floor(1000 + Math.random() * 9000))}`
     const summaryText = buildSummaryText(input)
 
-    const allAttachments: AttachmentItem[] = items.flatMap((it) =>
+    const allAttachments: AttachmentItem[] = currentItems.flatMap((it) =>
       it.kind === 'custom' && it.attachments ? it.attachments : []
     )
 
-    const hasCustomItem = items.some((it) => it.kind === 'custom')
+    const hasCustomItem = currentItems.some((it) => it.kind === 'custom')
     const shortItemsTitle =
-      items.length === 1
-        ? items[0].kind === 'product'
-          ? `${items[0].product.name} (x${items[0].quantity})`
-          : `${items[0].title} (x${items[0].quantity})`
-        : `${items.length} itens (${totalCount} unid.) — ${name}`
+      currentItems.length === 1
+        ? currentItems[0].kind === 'product'
+          ? `${currentItems[0].product.name} (x${currentItems[0].quantity})`
+          : `${currentItems[0].title} (x${currentItems[0].quantity})`
+        : `${currentItems.length} itens (${currentCount} unid.) — ${name}`
 
     let savedToDatabase = false
 
