@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useState } from 'react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
 import {
   Instagram,
@@ -16,51 +16,10 @@ import { useCart } from '../lib/cart'
 
 const FOOTER_LOGO_TEXT =
   'Onde as tuas ideias ganham forma. Orçamentos à medida sem compromisso.'
-const LS_QUOTE_CART_KEY = 'r3dp_quote_cart_v1'
-const QUOTE_CART_EVENT = 'r3dp:quote-cart-changed'
-
-const readStoredCartCount = (): number => {
-  try {
-    const raw = localStorage.getItem(LS_QUOTE_CART_KEY)
-    if (!raw) return 0
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return 0
-    return parsed.reduce(
-      (sum: number, item: { qty?: number }) => sum + Math.max(1, Number(item?.qty) || 1),
-      0
-    )
-  } catch {
-    return 0
-  }
-}
 
 export const PublicLayout: React.FC = () => {
   const [mobileOpen, setMobileOpen] = useState(false)
   const { totalCount, setIsOpen } = useCart()
-  const [syncedCount, setSyncedCount] = useState<number>(() =>
-    readStoredCartCount()
-  )
-
-  useEffect(() => {
-    const updateCount = () => {
-      setSyncedCount(readStoredCartCount())
-    }
-    updateCount()
-    window.addEventListener(QUOTE_CART_EVENT, updateCount)
-    window.addEventListener('storage', updateCount)
-    return () => {
-      window.removeEventListener(QUOTE_CART_EVENT, updateCount)
-      window.removeEventListener('storage', updateCount)
-    }
-  }, [totalCount])
-
-  const effectiveCount =
-    typeof totalCount === 'number' && totalCount > 0 ? totalCount : syncedCount
-
-  const handleOpenCart = () => {
-    setSyncedCount(readStoredCartCount())
-    setIsOpen(true)
-  }
 
   const navLinks = [
     { to: '/', label: 'Início', end: true },
@@ -100,15 +59,15 @@ export const PublicLayout: React.FC = () => {
           <div className="hidden sm:flex items-center gap-2">
             <button
               type="button"
-              onClick={handleOpenCart}
+              onClick={() => setIsOpen(true)}
               aria-label="Abrir carrinho de orçamento"
               className="relative inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-800 text-sm font-semibold transition"
             >
               <ShoppingBag className="w-4 h-4 text-amber-600" />
               <span>Carrinho</span>
-              {effectiveCount > 0 && (
+              {totalCount > 0 && (
                 <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-amber-500 text-slate-950 text-[11px] font-bold">
-                  {effectiveCount}
+                  {totalCount}
                 </span>
               )}
             </button>
@@ -139,14 +98,14 @@ export const PublicLayout: React.FC = () => {
           <div className="flex items-center gap-2 md:hidden">
             <button
               type="button"
-              onClick={handleOpenCart}
+              onClick={() => setIsOpen(true)}
               aria-label="Abrir carrinho de orçamento"
               className="relative inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs font-semibold"
             >
               <ShoppingBag className="w-4 h-4 text-amber-600" />
-              {effectiveCount > 0 && (
+              {totalCount > 0 && (
                 <span className="inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-amber-500 text-slate-950 text-[10px] font-bold">
-                  {effectiveCount}
+                  {totalCount}
                 </span>
               )}
             </button>
