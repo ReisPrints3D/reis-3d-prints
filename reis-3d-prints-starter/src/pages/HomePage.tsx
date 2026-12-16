@@ -337,14 +337,14 @@ export const HomePage: React.FC = () => {
             <p className="text-sm sm:text-base text-zinc-600 leading-relaxed">
               A Reis 3D Prints nasceu da engenharia mecânica e da vontade de dar forma a
               projetos próprios através da impressão 3D. Aos poucos, familiares e amigos
-              começaram a pedir peças para eles — e com o passa-palavra, os pedidos foram
+              começaram-nos a pedir peças e, com o passa-palavra, os pedidos foram
               crescendo naturalmente. Decidimos então levar o projeto a uma feira para
-              perceber o interesse do público, e o feedback foi muito positivo. Hoje, o que
+              perceber o interesse do público e o feedback foi muito positivo. Hoje, o que
               mais nos move é ajudar cada pessoa a tirar uma ideia do papel e transformá-la
-              numa peça real, e ver a felicidade de quem recebe algo especial — seja uma
+              numa peça real e ver a felicidade de quem recebe algo especial — seja uma
               personagem de uma série favorita ou uma peça pensada de raiz para si. O nosso
               compromisso é fazer sempre cada impressão o melhor possível, com a melhor
-              relação qualidade-preço, para que sintas que estás a levar para casa algo
+              relação qualidade-preço, para que cada cliente se sinta que está a levar para casa algo
               sólido, bem feito e com valor.
             </p>
           </div>
