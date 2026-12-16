@@ -67,6 +67,8 @@ type ActiveTab =
 type FinancialSubTab = 'overview' | 'receivable' | 'payable' | 'expenses' | 'movements'
 type ProductsSubView = 'list' | 'create'
 type OrdersStatusFilter = 'pending' | 'finished' | 'all'
+type OrdersSortField = 'age_desc' | 'age_asc' | 'customer' | 'price_desc' | 'price_asc' | 'due_date'
+type CustomersSortField = 'name' | 'billed_desc' | 'orders_desc'
 type KanbanViewTab = 'active' | 'finished'
 type FinancialMovementFilter = 'all' | 'inflow' | 'outflow'
 type FinancialPeriodMode = 'week' | 'month' | 'quarter' | 'year'
@@ -216,6 +218,21 @@ const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
 const EXPECTED_PIN = import.meta.env.VITE_GESTAO_PIN || 'r3dp2026'
 
 const getTodayIso = (): string => new Date().toISOString().slice(0, 10)
+
+const getOrderAgeDays = (ord: ManagedOrder): number | null => {
+  const raw = ord.created_at
+  if (!raw) return null
+  const createdMs = Date.parse(String(raw))
+  if (Number.isNaN(createdMs)) return null
+  const diffDays = Math.floor((Date.now() - createdMs) / (1000 * 60 * 60 * 24))
+  return Math.max(0, diffDays)
+}
+
+const isOrderOlderThan15Days = (ord: ManagedOrder): boolean => {
+  if (isOrderFinished(ord)) return false
+  const age = getOrderAgeDays(ord)
+  return age !== null && age > 15
+}
 
 const extractMissingColumnName = (err: any): string | null => {
   const text = `${err?.message || ''} ${err?.details || ''} ${err?.hint || ''}`
@@ -653,6 +670,12 @@ export const ManagementPage: React.FC = () => {
   const [customCategories, setCustomCategories] = useState<string[]>([])
   const [customSubcategories, setCustomSubcategories] = useState<string[]>([])
   const [toast, setToast] = useState<string | null>(null)
+  const [brokenMediaUrls, setBrokenMediaUrls] = useState<Record<string, boolean>>({})
+
+  const markMediaBroken = (url?: string | null) => {
+    if (!url) return
+    setBrokenMediaUrls((prev) => (prev[url] ? prev : { ...prev, [url]: true }))
+  }
 
   const [savedSizeMap, setSavedSizeMap] = useState<Record<string, SizeEstimateTier[]>>(() =>
     loadSavedJson<Record<string, SizeEstimateTier[]>>(LS_SIZE_ESTIMATES_KEY, {})
@@ -684,6 +707,8 @@ export const ManagementPage: React.FC = () => {
 
   const [receivableSearch, setReceivableSearch] = useState('')
   const [ordersStatusFilter, setOrdersStatusFilter] = useState<OrdersStatusFilter>('pending')
+  const [ordersSortBy, setOrdersSortBy] = useState<OrdersSortField>('age_desc')
+  const [customersSortBy, setCustomersSortBy] = useState<CustomersSortField>('billed_desc')
   const [kanbanViewTab, setKanbanViewTab] = useState<KanbanViewTab>('active')
 
   const [finMovementFilter, setFinMovementFilter] =
@@ -1362,6 +1387,7 @@ export const ManagementPage: React.FC = () => {
     const inProduction = pendingOrders.filter((o) => o.kanban_stage === 'Em Impressão').length
     const urgentCount = pendingOrders.filter((o) => o.priority === 'Urgente').length
     const quotesCount = pendingOrders.filter((o) => o.kanban_stage === 'Orçamento').length
+    const olderThan15Count = pendingOrders.filter((o) => isOrderOlderThan15Days(o)).length
 
     const finishedOrPartialOrders = periodOrders.filter(
       (o) => getOrderMovementAmount(o) > 0.009
@@ -1408,6 +1434,7 @@ export const ManagementPage: React.FC = () => {
       inProduction,
       urgentCount,
       quotesCount,
+      olderThan15Count,
       ordersBilled,
       fairBilled,
       totalBilled,
@@ -1426,6 +1453,39 @@ export const ManagementPage: React.FC = () => {
       profit: profitMinusEstimatedCosts,
     }
   }, [orders, periodOrders, periodFairSales, periodPurchases])
+
+  const customerStatsMap = useMemo(() => {
+    const map: Record<
+      string,
+      {
+        ordersCount: number
+        pendingCount: number
+        totalAmount: number
+        billedAmount: number
+      }
+    > = {}
+
+    for (const ord of orders) {
+      const key = (ord.customer_name || '').trim().toLowerCase()
+      if (!key) continue
+      if (!map[key]) {
+        map[key] = {
+          ordersCount: 0,
+          pendingCount: 0,
+          totalAmount: 0,
+          billedAmount: 0,
+        }
+      }
+      map[key].ordersCount += 1
+      if (!isOrderFinished(ord)) {
+        map[key].pendingCount += 1
+      }
+      map[key].totalAmount += Number(ord.total_amount || 0)
+      map[key].billedAmount += getOrderMovementAmount(ord)
+    }
+
+    return map
+  }, [orders])
 
   const receivableOrders = useMemo(() => {
     const q = receivableSearch.trim().toLowerCase()
@@ -3345,12 +3405,32 @@ export const ManagementPage: React.FC = () => {
     )
   }
 
-  const filteredOrders = orders.filter((o) => {
-    const finished = isOrderFinished(o)
-    if (ordersStatusFilter === 'pending' && finished) return false
-    if (ordersStatusFilter === 'finished' && !finished) return false
-    return matchesSearch(o)
-  })
+  const filteredOrders = orders
+    .filter((o) => {
+      const finished = isOrderFinished(o)
+      if (ordersStatusFilter === 'pending' && finished) return false
+      if (ordersStatusFilter === 'finished' && !finished) return false
+      return matchesSearch(o)
+    })
+    .sort((a, b) => {
+      if (ordersSortBy === 'customer') {
+        return (a.customer_name || '').localeCompare(b.customer_name || '', 'pt')
+      }
+      if (ordersSortBy === 'price_desc') {
+        return Number(b.total_amount || 0) - Number(a.total_amount || 0)
+      }
+      if (ordersSortBy === 'price_asc') {
+        return Number(a.total_amount || 0) - Number(b.total_amount || 0)
+      }
+      if (ordersSortBy === 'due_date') {
+        const da = a.due_date || '9999-12-31'
+        const db = b.due_date || '9999-12-31'
+        return da.localeCompare(db)
+      }
+      const ta = Date.parse(String(a.created_at || '')) || 0
+      const tb = Date.parse(String(b.created_at || '')) || 0
+      return ordersSortBy === 'age_asc' ? tb - ta : ta - tb
+    })
 
   const kanbanOrdersPool = orders.filter((o) => {
     const finished = isOrderFinished(o)
@@ -3359,19 +3439,45 @@ export const ManagementPage: React.FC = () => {
     return matchesSearch(o)
   })
 
-  const filteredCustomers = customers.filter((c) => {
-    const q = custSearch.trim().toLowerCase()
-    if (!q) return true
-    return (
-      c.name.toLowerCase().includes(q) ||
-      c.contact.toLowerCase().includes(q) ||
-      (c.phone || '').toLowerCase().includes(q) ||
-      (c.whatsapp || '').toLowerCase().includes(q) ||
-      (c.instagram || '').toLowerCase().includes(q) ||
-      (c.email || '').toLowerCase().includes(q) ||
-      (c.notes || '').toLowerCase().includes(q)
-    )
-  })
+  const filteredCustomers = customers
+    .filter((c) => {
+      const q = custSearch.trim().toLowerCase()
+      if (!q) return true
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.contact.toLowerCase().includes(q) ||
+        (c.phone || '').toLowerCase().includes(q) ||
+        (c.whatsapp || '').toLowerCase().includes(q) ||
+        (c.instagram || '').toLowerCase().includes(q) ||
+        (c.email || '').toLowerCase().includes(q) ||
+        (c.notes || '').toLowerCase().includes(q)
+      )
+    })
+    .sort((a, b) => {
+      const sa = customerStatsMap[(a.name || '').trim().toLowerCase()] || {
+        ordersCount: 0,
+        pendingCount: 0,
+        totalAmount: 0,
+        billedAmount: 0,
+      }
+      const sb = customerStatsMap[(b.name || '').trim().toLowerCase()] || {
+        ordersCount: 0,
+        pendingCount: 0,
+        totalAmount: 0,
+        billedAmount: 0,
+      }
+      if (customersSortBy === 'orders_desc') {
+        return sb.ordersCount - sa.ordersCount || a.name.localeCompare(b.name, 'pt')
+      }
+      if (customersSortBy === 'name') {
+        return a.name.localeCompare(b.name, 'pt')
+      }
+      return (
+        sb.billedAmount - sa.billedAmount ||
+        sb.totalAmount - sa.totalAmount ||
+        a.name.localeCompare(b.name, 'pt')
+      )
+    })
 
   const monthLabel = new Date(calYear, calMonth, 1).toLocaleDateString('pt-PT', {
     month: 'long',
@@ -3770,7 +3876,7 @@ export const ManagementPage: React.FC = () => {
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold hover:bg-slate-50"
                 >
                   <Copy className="w-3.5 h-3.5" />
-                  <span>Copiar Texto</span>
+                  <span>Copiar Resumo</span>
                 </button>
                 <button
                   type="button"
@@ -3812,12 +3918,33 @@ export const ManagementPage: React.FC = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                   {attachmentsModalOrder.attachments.map((rawAtt: any, idx: number) => {
                     const url = typeof rawAtt === 'string' ? rawAtt : rawAtt?.url
-                    if (!url) return null
+                    const label = getAttachmentDisplayName(url || '', idx)
+                    if (!url || brokenMediaUrls[url]) {
+                      return (
+                        <div
+                          key={`${url || 'missing'}-${idx}`}
+                          className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 flex flex-col justify-between gap-2"
+                        >
+                          <div className="h-36 rounded-lg border border-dashed border-amber-300 bg-white/80 flex flex-col items-center justify-center gap-1.5 p-3 text-center text-amber-900">
+                            <AlertTriangle className="w-5 h-5 text-amber-600" />
+                            <span className="text-xs font-semibold">
+                              Anexo em falta ou quebrado
+                            </span>
+                            <span className="text-[11px] text-amber-800/80 line-clamp-2 break-all">
+                              {label}
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-medium text-amber-900 truncate">
+                            {label}
+                          </div>
+                        </div>
+                      )
+                    }
+
                     const isVideo = isVideoAttachmentUrl(url)
                     const isImage =
                       !isVideo &&
                       /\.(jpg|jpeg|png|webp|gif|bmp|svg)(\?|$)/i.test(url)
-                    const label = getAttachmentDisplayName(url, idx)
 
                     return (
                       <div
@@ -3828,6 +3955,7 @@ export const ManagementPage: React.FC = () => {
                           <video
                             src={url}
                             controls
+                            onError={() => markMediaBroken(url)}
                             className="w-full h-40 rounded-lg object-cover bg-slate-900"
                           />
                         ) : isImage ? (
@@ -3840,6 +3968,7 @@ export const ManagementPage: React.FC = () => {
                             <img
                               src={url}
                               alt={label}
+                              onError={() => markMediaBroken(url)}
                               className="w-full h-40 object-cover hover:scale-105 transition"
                             />
                           </a>
@@ -3991,15 +4120,19 @@ export const ManagementPage: React.FC = () => {
 
                 <button
                   type="button"
-                  onClick={() => setTab('calendar')}
-                  className="text-left p-3.5 rounded-xl border border-sky-200/80 bg-sky-50/50 hover:bg-sky-50 transition"
+                  onClick={() => {
+                    setOrdersStatusFilter('pending')
+                    setOrdersSortBy('age_desc')
+                    setTab('orders')
+                  }}
+                  className="text-left p-3.5 rounded-xl border border-orange-200/80 bg-orange-50/50 hover:bg-orange-50 transition"
                 >
-                  <div className="text-xs font-bold text-sky-900">Com Data Definida</div>
+                  <div className="text-xs font-bold text-orange-900">Com +15 Dias</div>
                   <div className="text-xl font-display font-bold text-slate-900 mt-1">
-                    {alerts.dueSoonList.length}
+                    {metrics.olderThan15Count}
                   </div>
                   <div className="text-[11px] text-slate-600 mt-0.5">
-                    Ver no calendário de entregas
+                    Pendentes há mais de 15 dias
                   </div>
                 </button>
 
@@ -4855,7 +4988,10 @@ export const ManagementPage: React.FC = () => {
                   Encomendas &amp; Pedidos Personalizados
                 </h1>
                 <p className="text-sm text-slate-500">
-                  {filteredOrders.length} encomendas na vista atual
+                  {filteredOrders.length} encomendas na vista atual ·{' '}
+                  <span className="font-semibold text-orange-800">
+                    {metrics.olderThan15Count} com +15 dias
+                  </span>
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -4869,40 +5005,58 @@ export const ManagementPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setOrdersStatusFilter('pending')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${
-                  ordersStatusFilter === 'pending'
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                Pendentes ({orders.filter((o) => !isOrderFinished(o)).length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setOrdersStatusFilter('finished')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${
-                  ordersStatusFilter === 'finished'
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                Finalizadas ({orders.filter((o) => isOrderFinished(o)).length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setOrdersStatusFilter('all')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${
-                  ordersStatusFilter === 'all'
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                Todas ({orders.length})
-              </button>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOrdersStatusFilter('pending')}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${
+                    ordersStatusFilter === 'pending'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Pendentes ({orders.filter((o) => !isOrderFinished(o)).length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOrdersStatusFilter('finished')}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${
+                    ordersStatusFilter === 'finished'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Finalizadas ({orders.filter((o) => isOrderFinished(o)).length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOrdersStatusFilter('all')}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${
+                    ordersStatusFilter === 'all'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Todas ({orders.length})
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-semibold text-slate-500">Ordenar por:</label>
+                <select
+                  value={ordersSortBy}
+                  onChange={(e) => setOrdersSortBy(e.target.value as OrdersSortField)}
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+                >
+                  <option value="age_desc">Antiguidade (mais antigas primeiro)</option>
+                  <option value="age_asc">Antiguidade (mais recentes primeiro)</option>
+                  <option value="customer">Cliente (A → Z)</option>
+                  <option value="price_desc">Preço (maior → menor)</option>
+                  <option value="price_asc">Preço (menor → maior)</option>
+                  <option value="due_date">Data pedida / entrega</option>
+                </select>
+              </div>
             </div>
 
             {showNewOrder && (
@@ -5064,7 +5218,7 @@ export const ManagementPage: React.FC = () => {
 
                   <div>
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Data de Entrega
+                      Data Pedida / Entrega
                     </label>
                     <input
                       type="date"
@@ -5196,14 +5350,27 @@ export const ManagementPage: React.FC = () => {
                           !isVideo &&
                           /\.(jpg|jpeg|png|webp|gif|bmp|svg)(\?|$)/i.test(url)
                         const label = getAttachmentDisplayName(url, idx)
+                        const isBroken = Boolean(brokenMediaUrls[url])
                         return (
                           <div
                             key={`${url}-${idx}`}
-                            className="relative rounded-xl border border-slate-200 bg-[#f8f9fb] p-1.5 space-y-1"
+                            className={`relative rounded-xl border p-1.5 space-y-1 ${
+                              isBroken
+                                ? 'border-amber-300 bg-amber-50/60'
+                                : 'border-slate-200 bg-[#f8f9fb]'
+                            }`}
                           >
-                            {isVideo ? (
+                            {isBroken ? (
+                              <div className="h-24 rounded-lg bg-white border border-dashed border-amber-300 flex flex-col items-center justify-center p-2 text-center text-amber-900">
+                                <AlertTriangle className="w-4 h-4 text-amber-600 mb-1" />
+                                <span className="text-[10px] font-semibold">
+                                  Anexo em falta/quebrado
+                                </span>
+                              </div>
+                            ) : isVideo ? (
                               <video
                                 src={url}
+                                onError={() => markMediaBroken(url)}
                                 className="w-full h-24 rounded-lg object-cover bg-slate-900"
                               />
                             ) : isImage ? (
@@ -5211,6 +5378,7 @@ export const ManagementPage: React.FC = () => {
                                 <img
                                   src={url}
                                   alt={label}
+                                  onError={() => markMediaBroken(url)}
                                   className="w-full h-24 rounded-lg object-cover"
                                 />
                               </a>
@@ -5461,7 +5629,7 @@ export const ManagementPage: React.FC = () => {
                         </div>
                         <div>
                           <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                            Data de Entrega
+                            Data Pedida / Entrega
                           </label>
                           <input
                             type="date"
@@ -5539,15 +5707,28 @@ export const ManagementPage: React.FC = () => {
                                 !isVideo &&
                                 /\.(jpg|jpeg|png|webp|gif|bmp|svg)(\?|$)/i.test(url)
                               const label = getAttachmentDisplayName(url, idx)
+                              const isBroken = Boolean(brokenMediaUrls[url])
                               return (
                                 <div
                                   key={`${url}-${idx}`}
-                                  className="rounded-xl border border-slate-200 bg-[#f8f9fb] p-2 space-y-1.5"
+                                  className={`rounded-xl border p-2 space-y-1.5 ${
+                                    isBroken
+                                      ? 'border-amber-300 bg-amber-50/60'
+                                      : 'border-slate-200 bg-[#f8f9fb]'
+                                  }`}
                                 >
-                                  {isVideo ? (
+                                  {isBroken ? (
+                                    <div className="h-28 rounded-lg bg-white border border-dashed border-amber-300 flex flex-col items-center justify-center p-2 text-center text-amber-900">
+                                      <AlertTriangle className="w-4 h-4 text-amber-600 mb-1" />
+                                      <span className="text-[10px] font-semibold">
+                                        Anexo em falta/quebrado
+                                      </span>
+                                    </div>
+                                  ) : isVideo ? (
                                     <video
                                       src={url}
                                       controls
+                                      onError={() => markMediaBroken(url)}
                                       className="w-full h-28 rounded-lg object-cover bg-slate-900"
                                     />
                                   ) : isImage ? (
@@ -5555,6 +5736,7 @@ export const ManagementPage: React.FC = () => {
                                       <img
                                         src={url}
                                         alt={label}
+                                        onError={() => markMediaBroken(url)}
                                         className="w-full h-28 rounded-lg object-cover hover:opacity-90 transition"
                                       />
                                     </a>
@@ -5705,10 +5887,10 @@ export const ManagementPage: React.FC = () => {
             )}
 
             <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[980px]">
+              <table className="w-full text-left border-collapse min-w-[1020px]">
                 <thead>
                   <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    <th className="py-3.5 px-4">Código</th>
+                    <th className="py-3.5 px-4">Código / Antiguidade</th>
                     <th className="py-3.5 px-4">Cliente</th>
                     <th className="py-3.5 px-4">Peça / Detalhes</th>
                     <th className="py-3.5 px-4">Etapa</th>
@@ -5730,6 +5912,8 @@ export const ManagementPage: React.FC = () => {
                   ) : (
                     filteredOrders.map((ord) => {
                       const finished = isOrderFinished(ord)
+                      const ageDays = getOrderAgeDays(ord)
+                      const over15Days = isOrderOlderThan15Days(ord)
                       const currentStageVal = KANBAN_ACTIVE_STAGES.includes(
                         ord.kanban_stage as string
                       )
@@ -5737,9 +5921,36 @@ export const ManagementPage: React.FC = () => {
                         : 'Pronto'
 
                       return (
-                        <tr key={ord.id} className="hover:bg-slate-50/70">
-                          <td className="py-3.5 px-4 font-mono text-xs font-semibold text-slate-700">
-                            {ord.order_code || '—'}
+                        <tr
+                          key={ord.id}
+                          className={
+                            over15Days
+                              ? 'bg-orange-50/50 hover:bg-orange-50/80'
+                              : 'hover:bg-slate-50/70'
+                          }
+                        >
+                          <td className="py-3.5 px-4">
+                            <div className="font-mono text-xs font-semibold text-slate-700">
+                              {ord.order_code || '—'}
+                            </div>
+                            {ageDays !== null && (
+                              <div className="mt-1 flex flex-wrap items-center gap-1">
+                                <span
+                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                    over15Days
+                                      ? 'bg-orange-100 text-orange-900 border border-orange-300'
+                                      : 'bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  {over15Days ? `⚠ +15d (${ageDays}d)` : `${ageDays}d`}
+                                </span>
+                              </div>
+                            )}
+                            {ord.due_date && (
+                              <div className="text-[10px] text-slate-500 mt-1">
+                                Pedida/Entrega: {ord.due_date}
+                              </div>
+                            )}
                           </td>
                           <td className="py-3.5 px-4">
                             <div className="font-semibold text-slate-900">
@@ -5763,7 +5974,19 @@ export const ManagementPage: React.FC = () => {
                                 {ord.attachments.slice(0, 3).map((rawAtt: any, idx: number) => {
                                   const url =
                                     typeof rawAtt === 'string' ? rawAtt : rawAtt?.url
-                                  if (!url) return null
+                                  const label = getAttachmentDisplayName(url || '', idx)
+                                  if (!url || brokenMediaUrls[url]) {
+                                    return (
+                                      <span
+                                        key={`${url || 'missing'}-${idx}`}
+                                        title={`Anexo em falta ou quebrado: ${label}`}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-300 bg-amber-50 text-[10px] font-semibold text-amber-900"
+                                      >
+                                        <AlertTriangle className="w-3 h-3 text-amber-600" />
+                                        <span>Em falta</span>
+                                      </span>
+                                    )
+                                  }
                                   const isVideo = isVideoAttachmentUrl(url)
                                   const isImage =
                                     !isVideo &&
@@ -5780,6 +6003,7 @@ export const ManagementPage: React.FC = () => {
                                       <img
                                         src={url}
                                         alt={`Anexo ${idx + 1}`}
+                                        onError={() => markMediaBroken(url)}
                                         className="w-full h-full object-cover"
                                       />
                                     </a>
@@ -5789,7 +6013,7 @@ export const ManagementPage: React.FC = () => {
                                       href={url}
                                       target="_blank"
                                       rel="noreferrer"
-                                      title={getAttachmentDisplayName(url, idx)}
+                                      title={label}
                                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10px] font-semibold text-slate-700"
                                     >
                                       {isVideo ? (
@@ -5797,14 +6021,14 @@ export const ManagementPage: React.FC = () => {
                                       ) : (
                                         <Paperclip className="w-3 h-3 text-amber-600" />
                                       )}
-                                      <span>Anexo {idx + 1}</span>
+                                      <span className="max-w-[70px] truncate">{label}</span>
                                     </a>
                                   )
                                 })}
                                 <button
                                   type="button"
                                   onClick={() => setAttachmentsModalOrder(ord)}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[10px] font-bold text-amber-900"
                                 >
                                   <Paperclip className="w-3 h-3" />
                                   <span>
@@ -5817,9 +6041,9 @@ export const ManagementPage: React.FC = () => {
                           </td>
                           <td className="py-3.5 px-4">
                             <select
-                              value={currentStageVal}
+                              value={currentStageVal as string}
                               onChange={(e) => updateOrderStage(ord.id, e.target.value)}
-                              className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-medium bg-white"
+                              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-medium"
                             >
                               {KANBAN_ACTIVE_STAGES.map((st) => (
                                 <option key={st} value={st}>
@@ -5828,68 +6052,59 @@ export const ManagementPage: React.FC = () => {
                               ))}
                             </select>
                           </td>
-                          <td className="py-3.5 px-4 space-y-1">
+                          <td className="py-3.5 px-4">
                             <select
                               value={ord.payment_status}
-                              onChange={(e) => {
-                                const nextPay = e.target.value as PaymentStatus
-                                if (nextPay === 'Sinal Pago') {
-                                  const inputStr = window.prompt(
-                                    `Valor do sinal pago (€) para ${ord.customer_name} (Total: ${Number(
-                                      ord.total_amount || 0
-                                    ).toFixed(2)} €):`,
-                                    String(ord.deposit_amount ?? 0)
-                                  )
-                                  if (inputStr !== null) {
-                                    updateOrderPayment(ord.id, nextPay, Number(inputStr) || 0)
-                                  }
-                                } else {
-                                  updateOrderPayment(ord.id, nextPay)
-                                }
-                              }}
-                              className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-medium bg-white"
+                              onChange={(e) =>
+                                updateOrderPayment(
+                                  ord.id,
+                                  e.target.value as PaymentStatus
+                                )
+                              }
+                              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-medium"
                             >
                               <option value="Não Pago">Não Pago</option>
                               <option value="Sinal Pago">Sinal Pago</option>
                               <option value="Pago">Pago</option>
                             </select>
                             {ord.payment_status === 'Sinal Pago' && (
-                              <div className="text-[11px] font-semibold text-amber-800">
-                                Sinal: {Number(ord.deposit_amount || 0).toFixed(2)} € · Falta:{' '}
-                                {getOrderRemainingAmount(ord).toFixed(2)} €
+                              <div className="mt-1 flex items-center gap-1">
+                                <span className="text-[10px] text-amber-800 font-semibold">
+                                  Sinal:
+                                </span>
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  defaultValue={String(ord.deposit_amount ?? 0)}
+                                  onBlur={(e) =>
+                                    updateOrderPayment(
+                                      ord.id,
+                                      'Sinal Pago',
+                                      Number(e.target.value) || 0
+                                    )
+                                  }
+                                  className="w-16 px-1.5 py-0.5 rounded border border-amber-300 bg-amber-50 text-[11px] font-semibold"
+                                />
+                                <span className="text-[10px] text-slate-500">€</span>
                               </div>
                             )}
                           </td>
                           <td className="py-3.5 px-4 text-right font-semibold text-slate-900">
-                            {ord.total_amount.toFixed(2)} €
+                            <div>{Number(ord.total_amount || 0).toFixed(2)} €</div>
+                            {ord.payment_status === 'Sinal Pago' && (
+                              <div className="text-[10px] text-amber-800 font-medium">
+                                Falta: {getOrderRemainingAmount(ord).toFixed(2)} €
+                              </div>
+                            )}
                           </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setMsgModalOrder(ord)
-                                setMsgTemplate('quote')
-                              }}
-                              title="Mensagens prontas"
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                            >
-                              <MessageSquareText className="w-3.5 h-3.5 text-emerald-700" />
-                              <span>Msg</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => startEditingOrder(ord)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                              <span>Alterar</span>
-                            </button>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-1.5">
                             <button
                               type="button"
                               onClick={() => toggleOrderFinished(ord)}
-                              className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${
+                              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
                                 finished
-                                  ? 'bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                  ? 'bg-amber-100 text-amber-900 hover:bg-amber-200'
                                   : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                               }`}
                             >
@@ -5897,9 +6112,26 @@ export const ManagementPage: React.FC = () => {
                             </button>
                             <button
                               type="button"
+                              onClick={() => startEditingOrder(ord)}
+                              className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700"
+                            >
+                              Alterar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMsgModalOrder(ord)
+                                setMsgTemplate('quote')
+                              }}
+                              className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700"
+                            >
+                              Msg
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => handleDeleteOrder(ord)}
                               title="Eliminar encomenda"
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 inline-flex items-center align-middle"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -5919,26 +6151,31 @@ export const ManagementPage: React.FC = () => {
           <div className="space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h1 className="font-display text-2xl font-bold text-slate-900">Clientes</h1>
+                <h1 className="font-display text-2xl font-bold text-slate-900">
+                  Clientes
+                </h1>
                 <p className="text-sm text-slate-500">
-                  {filteredCustomers.length} clientes registados
+                  {filteredCustomers.length} cliente(s) · total de encomendas e valor faturado por cliente
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={custSearch}
-                  onChange={(e) => setCustSearch(e.target.value)}
-                  placeholder="Pesquisar por nome, WhatsApp, @Instagram, email..."
-                  className="w-64 sm:w-72 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs"
-                />
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={customersSortBy}
+                  onChange={(e) => setCustomersSortBy(e.target.value as CustomersSortField)}
+                  className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+                >
+                  <option value="billed_desc">Ordenar: Maior faturado</option>
+                  <option value="orders_desc">Ordenar: Mais encomendas</option>
+                  <option value="name">Ordenar: Nome (A → Z)</option>
+                </select>
                 <button
                   type="button"
-                  onClick={() => setShowNewCustomerForm(!showNewCustomerForm)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shrink-0"
+                  onClick={() => setShowNewCustomerForm((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
                 >
-                  <Plus className="w-4 h-4" />
-                  <span>Novo Cliente</span>
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>{showNewCustomerForm ? 'Fechar' : '+ Novo Cliente'}</span>
                 </button>
               </div>
             </div>
@@ -5946,107 +6183,102 @@ export const ManagementPage: React.FC = () => {
             {showNewCustomerForm && (
               <form
                 onSubmit={handleAddCustomer}
-                className="bg-white border border-slate-200 rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+                className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4"
               >
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Nome do Cliente *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={custName}
-                    onChange={(e) => setCustName(e.target.value)}
-                    placeholder="Nome completo"
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Nome do Cliente *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={custName}
+                      onChange={(e) => setCustName(e.target.value)}
+                      placeholder="Ex: Ana Costa"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      WhatsApp
+                    </label>
+                    <input
+                      type="text"
+                      value={custWhatsapp}
+                      onChange={(e) => setCustWhatsapp(e.target.value)}
+                      placeholder="Ex: 912 345 678"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Telefone Alternativo
+                    </label>
+                    <input
+                      type="text"
+                      value={custPhone}
+                      onChange={(e) => setCustPhone(e.target.value)}
+                      placeholder="Ex: 210 000 000"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Instagram
+                    </label>
+                    <input
+                      type="text"
+                      value={custInstagram}
+                      onChange={(e) => setCustInstagram(e.target.value)}
+                      placeholder="Ex: @anacosta"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Email
+                    </label>
+                    <input
+                      type="email"
+                      value={custEmail}
+                      onChange={(e) => setCustEmail(e.target.value)}
+                      placeholder="ana@exemplo.pt"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Canal Principal
+                    </label>
+                    <select
+                      value={custChannel}
+                      onChange={(e) => setCustChannel(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                    >
+                      <option value="WhatsApp">WhatsApp</option>
+                      <option value="Instagram">Instagram</option>
+                      <option value="Email">Email</option>
+                      <option value="Presencial / Feira">Presencial / Feira</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2 lg:col-span-3">
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Notas / Preferências
+                    </label>
+                    <input
+                      type="text"
+                      value={custNotes}
+                      onChange={(e) => setCustNotes(e.target.value)}
+                      placeholder="Preferências de cores, entregas, morada..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
                 </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    WhatsApp
-                  </label>
-                  <input
-                    type="text"
-                    value={custWhatsapp}
-                    onChange={(e) => setCustWhatsapp(e.target.value)}
-                    placeholder="Ex: 912 345 678"
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Instagram
-                  </label>
-                  <input
-                    type="text"
-                    value={custInstagram}
-                    onChange={(e) => setCustInstagram(e.target.value)}
-                    placeholder="Ex: @cliente"
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Email
-                  </label>
-                  <input
-                    type="email"
-                    value={custEmail}
-                    onChange={(e) => setCustEmail(e.target.value)}
-                    placeholder="cliente@email.pt"
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Telefone Alternativo
-                  </label>
-                  <input
-                    type="text"
-                    value={custPhone}
-                    onChange={(e) => setCustPhone(e.target.value)}
-                    placeholder="Opcional"
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Canal Principal
-                  </label>
-                  <select
-                    value={custChannel}
-                    onChange={(e) => setCustChannel(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                  >
-                    <option value="WhatsApp">WhatsApp</option>
-                    <option value="Instagram">Instagram</option>
-                    <option value="Email">Email</option>
-                    <option value="Presencial">Presencial</option>
-                  </select>
-                </div>
-
-                <div className="lg:col-span-2">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Notas
-                  </label>
-                  <input
-                    type="text"
-                    value={custNotes}
-                    onChange={(e) => setCustNotes(e.target.value)}
-                    placeholder="Preferências de cor, entregas, observações..."
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div className="sm:col-span-2 lg:col-span-4 flex justify-end">
+                <div className="flex justify-end">
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-sm font-semibold"
+                    className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold"
                   >
                     Guardar Cliente
                   </button>
@@ -6054,82 +6286,124 @@ export const ManagementPage: React.FC = () => {
               </form>
             )}
 
+            <div className="bg-white border border-slate-200 rounded-2xl p-4">
+              <div className="relative max-w-md">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={custSearch}
+                  onChange={(e) => setCustSearch(e.target.value)}
+                  placeholder="Pesquisar cliente por nome, WhatsApp, @instagram ou email..."
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+            </div>
+
             {editingCustomerId && (
-              <div className="bg-white border-2 border-slate-900 rounded-2xl p-5 space-y-4">
+              <div className="bg-white border-2 border-slate-900 rounded-2xl p-5 space-y-3">
                 <div className="flex items-center justify-between">
-                  <h2 className="font-display text-base font-bold text-slate-900">
+                  <h2 className="font-display text-sm font-bold text-slate-900">
                     Editar Cliente
                   </h2>
                   <button
                     type="button"
                     onClick={() => setEditingCustomerId(null)}
-                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                    className="p-1 rounded-lg text-slate-400 hover:bg-slate-100"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
                 {customers
                   .filter((c) => c.id === editingCustomerId)
-                  .map((c) => (
+                  .map((cust) => (
                     <form
-                      key={c.id}
-                      onSubmit={(e) => handleSaveEditedCustomer(e, c)}
-                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+                      key={cust.id}
+                      onSubmit={(e) => handleSaveEditedCustomer(e, cust)}
+                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"
                     >
-                      <input
-                        type="text"
-                        required
-                        value={editCustName}
-                        onChange={(e) => setEditCustName(e.target.value)}
-                        placeholder="Nome *"
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <input
-                        type="text"
-                        value={editCustWhatsapp}
-                        onChange={(e) => setEditCustWhatsapp(e.target.value)}
-                        placeholder="WhatsApp"
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <input
-                        type="text"
-                        value={editCustInstagram}
-                        onChange={(e) => setEditCustInstagram(e.target.value)}
-                        placeholder="@Instagram"
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <input
-                        type="text"
-                        value={editCustEmail}
-                        onChange={(e) => setEditCustEmail(e.target.value)}
-                        placeholder="Email"
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <input
-                        type="text"
-                        value={editCustPhone}
-                        onChange={(e) => setEditCustPhone(e.target.value)}
-                        placeholder="Telefone"
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <select
-                        value={editCustChannel}
-                        onChange={(e) => setEditCustChannel(e.target.value)}
-                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                      >
-                        <option value="WhatsApp">WhatsApp</option>
-                        <option value="Instagram">Instagram</option>
-                        <option value="Email">Email</option>
-                        <option value="Presencial">Presencial</option>
-                      </select>
-                      <input
-                        type="text"
-                        value={editCustNotes}
-                        onChange={(e) => setEditCustNotes(e.target.value)}
-                        placeholder="Notas..."
-                        className="lg:col-span-2 px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <div className="sm:col-span-2 lg:col-span-4 flex justify-end gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                          Nome *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={editCustName}
+                          onChange={(e) => setEditCustName(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                          WhatsApp
+                        </label>
+                        <input
+                          type="text"
+                          value={editCustWhatsapp}
+                          onChange={(e) => setEditCustWhatsapp(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                          Telefone
+                        </label>
+                        <input
+                          type="text"
+                          value={editCustPhone}
+                          onChange={(e) => setEditCustPhone(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                          Instagram
+                        </label>
+                        <input
+                          type="text"
+                          value={editCustInstagram}
+                          onChange={(e) => setEditCustInstagram(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                          Email
+                        </label>
+                        <input
+                          type="email"
+                          value={editCustEmail}
+                          onChange={(e) => setEditCustEmail(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                          Canal
+                        </label>
+                        <select
+                          value={editCustChannel}
+                          onChange={(e) => setEditCustChannel(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                        >
+                          <option value="WhatsApp">WhatsApp</option>
+                          <option value="Instagram">Instagram</option>
+                          <option value="Email">Email</option>
+                          <option value="Presencial / Feira">Presencial / Feira</option>
+                        </select>
+                      </div>
+                      <div className="sm:col-span-2 lg:col-span-3">
+                        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                          Notas
+                        </label>
+                        <input
+                          type="text"
+                          value={editCustNotes}
+                          onChange={(e) => setEditCustNotes(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                      </div>
+                      <div className="sm:col-span-2 lg:col-span-3 flex justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => setEditingCustomerId(null)}
@@ -6139,9 +6413,9 @@ export const ManagementPage: React.FC = () => {
                         </button>
                         <button
                           type="submit"
-                          className="px-5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+                          className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
                         >
-                          Guardar Alterações
+                          Guardar Cliente
                         </button>
                       </div>
                     </form>
@@ -6150,15 +6424,15 @@ export const ManagementPage: React.FC = () => {
             )}
 
             <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[780px]">
+              <table className="w-full text-left border-collapse min-w-[760px]">
                 <thead>
                   <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    <th className="py-3.5 px-4">Cliente</th>
-                    <th className="py-3.5 px-4">WhatsApp / Telefone</th>
-                    <th className="py-3.5 px-4">Instagram</th>
-                    <th className="py-3.5 px-4">Email</th>
-                    <th className="py-3.5 px-4">Notas</th>
-                    <th className="py-3.5 px-4 text-right">Ações</th>
+                    <th className="py-3 px-4">Cliente</th>
+                    <th className="py-3 px-4">Contactos</th>
+                    <th className="py-3 px-4 text-center">Encomendas</th>
+                    <th className="py-3 px-4 text-right">Faturado</th>
+                    <th className="py-3 px-4">Notas</th>
+                    <th className="py-3 px-4 text-right">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
@@ -6168,64 +6442,76 @@ export const ManagementPage: React.FC = () => {
                         colSpan={6}
                         className="py-8 px-4 text-center text-xs text-slate-500"
                       >
-                        Nenhum cliente registado.
+                        Nenhum cliente encontrado.
                       </td>
                     </tr>
                   ) : (
                     filteredCustomers.map((c) => {
-                      const phoneOrWa =
-                        c.whatsapp || c.phone || (!c.contact.includes('@') ? c.contact : '—')
-                      const igVal =
-                        c.instagram || (c.contact.startsWith('@') ? c.contact : '—')
-                      const mailVal =
-                        c.email ||
-                        (c.contact.includes('@') && !c.contact.startsWith('@')
-                          ? c.contact
-                          : '—')
-
+                      const stats = customerStatsMap[
+                        (c.name || '').trim().toLowerCase()
+                      ] || {
+                        ordersCount: 0,
+                        pendingCount: 0,
+                        totalAmount: 0,
+                        billedAmount: 0,
+                      }
                       return (
                         <tr key={c.id} className="hover:bg-slate-50/70">
-                          <td className="py-3.5 px-4">
-                            <div className="font-semibold text-slate-900">{c.name}</div>
+                          <td className="py-3 px-4 font-semibold text-slate-900">
+                            <div>{c.name}</div>
                             {c.channel && (
-                              <span className="inline-block mt-0.5 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800">
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
                                 {c.channel}
                               </span>
                             )}
                           </td>
-                          <td className="py-3.5 px-4 text-xs text-slate-700 font-medium">
-                            {phoneOrWa || '—'}
+                          <td className="py-3 px-4 text-xs text-slate-600 space-y-0.5">
+                            {c.whatsapp && <div>WhatsApp: {c.whatsapp}</div>}
+                            {c.phone && c.phone !== c.whatsapp && (
+                              <div>Tel: {c.phone}</div>
+                            )}
+                            {c.instagram && <div>Instagram: {c.instagram}</div>}
+                            {c.email && <div>Email: {c.email}</div>}
+                            {!c.whatsapp &&
+                              !c.phone &&
+                              !c.instagram &&
+                              !c.email && <div>{c.contact}</div>}
                           </td>
-                          <td className="py-3.5 px-4 text-xs text-slate-700">{igVal || '—'}</td>
-                          <td className="py-3.5 px-4 text-xs text-slate-700">{mailVal || '—'}</td>
-                          <td className="py-3.5 px-4 text-xs text-slate-500 max-w-xs truncate">
+                          <td className="py-3 px-4 text-center">
+                            <div className="font-bold text-slate-900">
+                              {stats.ordersCount}
+                            </div>
+                            {stats.pendingCount > 0 && (
+                              <div className="text-[10px] text-amber-800 font-semibold">
+                                {stats.pendingCount} pendente(s)
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <div className="font-bold text-emerald-700">
+                              {stats.billedAmount.toFixed(2)} €
+                            </div>
+                            {stats.totalAmount > stats.billedAmount && (
+                              <div className="text-[10px] text-slate-500">
+                                Total: {stats.totalAmount.toFixed(2)} €
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-xs text-slate-500 max-w-xs">
                             {c.notes || '—'}
                           </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedExistingCustomerId(c.id)
-                                setOrdCustomer(c.name)
-                                setOrdContact(buildCustomerSummaryContact(c))
-                                setTab('orders')
-                                setShowNewOrder(true)
-                              }}
-                              className="px-2.5 py-1 rounded-lg text-xs font-semibold text-amber-700 hover:bg-amber-50"
-                            >
-                              + Encomenda
-                            </button>
+                          <td className="py-3 px-4 text-right whitespace-nowrap space-x-1">
                             <button
                               type="button"
                               onClick={() => startEditingCustomer(c)}
-                              className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                              className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700"
                             >
-                              <Pencil className="w-3.5 h-3.5" />
+                              Editar
                             </button>
                             <button
                               type="button"
                               onClick={() => handleDeleteCustomer(c)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 inline-flex items-center align-middle"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -6240,27 +6526,27 @@ export const ManagementPage: React.FC = () => {
           </div>
         )}
 
-        {/* PRODUÇÃO (KANBAN) */}
+        {/* KANBAN */}
         {tab === 'kanban' && (
           <div className="space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h1 className="font-display text-2xl font-bold text-slate-900">
-                  Produção · Quadro Kanban
+                  Produção (Kanban)
                 </h1>
                 <p className="text-sm text-slate-500">
-                  Acompanha a produção ativa ou alterna para o separador de encomendas finalizadas.
+                  Acompanha o fluxo de trabalho das encomendas
                 </p>
               </div>
 
-              <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1 gap-1 self-start">
+              <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1 gap-1">
                 <button
                   type="button"
                   onClick={() => setKanbanViewTab('active')}
                   className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
                     kanbanViewTab === 'active'
                       ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:bg-slate-100'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   Em Curso ({orders.filter((o) => !isOrderFinished(o)).length})
@@ -6271,526 +6557,456 @@ export const ManagementPage: React.FC = () => {
                   className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
                     kanbanViewTab === 'finished'
                       ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:bg-slate-100'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Encomendas Finalizadas ({orders.filter((o) => isOrderFinished(o)).length})
+                  Finalizadas ({orders.filter((o) => isOrderFinished(o)).length})
                 </button>
               </div>
             </div>
 
             {kanbanViewTab === 'active' ? (
-              <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-5 gap-4 items-start">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
                 {KANBAN_ACTIVE_STAGES.map((stage) => {
-                  const stageOrders = kanbanOrdersPool.filter((o) => {
-                    if ((o.kanban_stage as string) === stage) return true
-                    if (
-                      stage === 'Pronto' &&
-                      !KANBAN_ACTIVE_STAGES.includes(o.kanban_stage as string)
-                    ) {
-                      return true
-                    }
-                    return false
-                  })
-
+                  const colOrders = kanbanOrdersPool.filter(
+                    (o) =>
+                      (o.kanban_stage as string) === stage ||
+                      (stage === 'Pronto' &&
+                        !KANBAN_ACTIVE_STAGES.includes(o.kanban_stage as string))
+                  )
                   return (
                     <div
                       key={stage}
-                      className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-3"
+                      className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-3 min-h-[260px]"
                     >
-                      <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                        <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                          {stage}
-                        </h2>
-                        <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                          {stageOrders.length}
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                        <span className="text-xs font-bold text-slate-800">{stage}</span>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                          {colOrders.length}
                         </span>
                       </div>
 
                       <div className="space-y-2.5">
-                        {stageOrders.map((ord) => (
-                          <div
-                            key={ord.id}
-                            className="p-3 rounded-xl border border-slate-200/90 bg-[#f8f9fb] space-y-2"
-                          >
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="text-[11px] font-mono font-semibold text-slate-500">
-                                {ord.order_code || 'R3DP'}
-                              </span>
-                              {ord.priority === 'Urgente' && (
-                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">
-                                  Urgente
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-sm font-bold text-slate-900">
-                              {ord.customer_name}
-                            </div>
-                            <div className="text-xs text-slate-600 line-clamp-2">
-                              {ord.product_name}
-                            </div>
-                            {Array.isArray(ord.attachments) && ord.attachments.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => setAttachmentsModalOrder(ord)}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[11px] font-semibold text-amber-900 transition"
-                              >
-                                <Paperclip className="w-3 h-3" />
-                                <span>
-                                  Ver {ord.attachments.length}{' '}
-                                  {ord.attachments.length === 1 ? 'anexo' : 'anexos'}
-                                </span>
-                              </button>
-                            )}
-                            <select
-                              value={
-                                KANBAN_ACTIVE_STAGES.includes(ord.kanban_stage as string)
-                                  ? ord.kanban_stage
-                                  : 'Pronto'
-                              }
-                              onChange={(e) => updateOrderStage(ord.id, e.target.value)}
-                              className="w-full mt-1 px-2 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-medium"
+                        {colOrders.map((ord) => {
+                          const over15Days = isOrderOlderThan15Days(ord)
+                          const ageDays = getOrderAgeDays(ord)
+                          return (
+                            <div
+                              key={ord.id}
+                              className={`p-3 rounded-xl border space-y-2 ${
+                                over15Days
+                                  ? 'border-orange-300 bg-orange-50/60'
+                                  : 'border-slate-200 bg-[#f8f9fb]'
+                              }`}
                             >
-                              {KANBAN_ACTIVE_STAGES.map((st) => (
-                                <option key={st} value={st}>
-                                  Mover para: {st}
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              type="button"
-                              onClick={() => toggleOrderFinished(ord)}
-                              className="w-full py-1 px-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold transition"
-                            >
-                              Marcar Finalizada
-                            </button>
-                          </div>
-                        ))}
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[10px] font-mono font-semibold text-slate-500">
+                                  {ord.order_code || 'R3DP'}
+                                </span>
+                                <div className="flex items-center gap-1">
+                                  {over15Days && (
+                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-orange-200/80 text-orange-950">
+                                      +15d ({ageDays}d)
+                                    </span>
+                                  )}
+                                  {ord.priority === 'Urgente' && (
+                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800">
+                                      Urgente
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="text-xs font-bold text-slate-900">
+                                {ord.customer_name}
+                              </div>
+                              <div className="text-xs text-slate-600 line-clamp-2">
+                                {ord.product_name || 'Peça 3D'}
+                              </div>
+                              {Array.isArray(ord.attachments) &&
+                                ord.attachments.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setAttachmentsModalOrder(ord)}
+                                    className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 hover:underline"
+                                  >
+                                    <Paperclip className="w-3 h-3" />
+                                    <span>{ord.attachments.length} anexo(s)</span>
+                                  </button>
+                                )}
+                              <div className="flex items-center justify-between pt-1 border-t border-slate-200/70 gap-1">
+                                <select
+                                  value={stage}
+                                  onChange={(e) =>
+                                    updateOrderStage(ord.id, e.target.value)
+                                  }
+                                  className="text-[11px] font-medium px-2 py-1 rounded-lg border border-slate-200 bg-white max-w-[120px]"
+                                >
+                                  {KANBAN_ACTIVE_STAGES.map((s) => (
+                                    <option key={s} value={s}>
+                                      {s}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleOrderFinished(ord)}
+                                  className="text-[11px] font-semibold px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800"
+                                >
+                                  Finalizar
+                                </button>
+                              </div>
+                            </div>
+                          )
+                        })}
                       </div>
                     </div>
                   )
                 })}
               </div>
             ) : (
-              <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[760px]">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                      <th className="py-3.5 px-4">Código</th>
-                      <th className="py-3.5 px-4">Cliente</th>
-                      <th className="py-3.5 px-4">Peça / Detalhes</th>
-                      <th className="py-3.5 px-4">Pagamento</th>
-                      <th className="py-3.5 px-4 text-right">Valor</th>
-                      <th className="py-3.5 px-4 text-right">Ação</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-sm">
-                    {kanbanOrdersPool.length === 0 ? (
-                      <tr>
-                        <td
-                          colSpan={6}
-                          className="py-8 px-4 text-center text-xs text-slate-500"
+              <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Encomendas Finalizadas ({kanbanOrdersPool.length})
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {kanbanOrdersPool.map((ord) => (
+                    <div
+                      key={ord.id}
+                      className="p-3.5 rounded-xl border border-slate-200 bg-[#f8f9fb] space-y-2"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-mono text-slate-500">
+                          {ord.order_code || 'R3DP'}
+                        </span>
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                          Finalizada
+                        </span>
+                      </div>
+                      <div className="text-sm font-bold text-slate-900">
+                        {ord.customer_name}
+                      </div>
+                      <div className="text-xs text-slate-600">
+                        {ord.product_name || 'Peça 3D'}
+                      </div>
+                      <div className="flex items-center justify-between pt-2 border-t border-slate-200/70">
+                        <span className="text-xs font-bold text-slate-900">
+                          {Number(ord.total_amount || 0).toFixed(2)} €
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => toggleOrderFinished(ord)}
+                          className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 hover:bg-amber-200"
                         >
-                          Ainda não existem encomendas finalizadas.
-                        </td>
-                      </tr>
-                    ) : (
-                      kanbanOrdersPool.map((ord) => (
-                        <tr key={ord.id} className="hover:bg-slate-50/70">
-                          <td className="py-3 px-4 font-mono text-xs font-semibold text-slate-700">
-                            {ord.order_code || '—'}
-                          </td>
-                          <td className="py-3 px-4">
-                            <div className="font-semibold text-slate-900">
-                              {ord.customer_name}
-                            </div>
-                            <div className="text-xs text-slate-500">
-                              {ord.customer_contact}
-                            </div>
-                          </td>
-                          <td className="py-3 px-4 text-xs text-slate-700 space-y-1">
-                            <div>{ord.product_name || 'Pedido'}</div>
-                            {Array.isArray(ord.attachments) && ord.attachments.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => setAttachmentsModalOrder(ord)}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[10px] font-bold text-amber-900"
-                              >
-                                <Paperclip className="w-3 h-3" />
-                                <span>
-                                  {ord.attachments.length}{' '}
-                                  {ord.attachments.length === 1 ? 'anexo' : 'anexos'}
-                                </span>
-                              </button>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-xs font-semibold text-slate-700">
-                            {ord.payment_status}
-                          </td>
-                          <td className="py-3 px-4 text-right font-semibold text-slate-900">
-                            {ord.total_amount.toFixed(2)} €
-                          </td>
-                          <td className="py-3 px-4 text-right">
-                            <button
-                              type="button"
-                              onClick={() => toggleOrderFinished(ord)}
-                              className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold"
-                            >
-                              Reabrir
-                            </button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                          Mover para Pendentes
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>
         )}
 
-        {/* CALENDÁRIO & REGISTO RÁPIDO DE FEIRAS */}
+        {/* CALENDÁRIO & FEIRAS */}
         {tab === 'calendar' && (
           <div className="space-y-6">
-            <div>
-              <h1 className="font-display text-2xl font-bold text-slate-900">
-                Calendário &amp; Feiras
-              </h1>
-              <p className="text-sm text-slate-500">
-                Entregas, feiras (data início e fim) e registo rápido do total vendido em feira.
-              </p>
-            </div>
-
-            <form
-              onSubmit={handleAddFair}
-              className="bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
-            >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Feira / Evento *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newFairTitle}
-                  onChange={(e) => setNewFairTitle(e.target.value)}
-                  placeholder="Ex: Feira de Artesanato"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
+                <h1 className="font-display text-2xl font-bold text-slate-900">
+                  Calendário &amp; Feiras
+                </h1>
+                <p className="text-sm text-slate-500">
+                  Entregas, feiras, feriados e registo rápido de vendas em feira
+                </p>
               </div>
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Data de Início *
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={newFairStartDate}
-                  onChange={(e) => {
-                    setNewFairStartDate(e.target.value)
-                    if (!newFairEndDate || newFairEndDate < e.target.value) {
-                      setNewFairEndDate(e.target.value)
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (calMonth === 0) {
+                      setCalMonth(11)
+                      setCalYear((y) => y - 1)
+                    } else {
+                      setCalMonth((m) => m - 1)
                     }
                   }}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
+                  className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="text-sm font-bold capitalize px-2">{monthLabel}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (calMonth === 11) {
+                      setCalMonth(0)
+                      setCalYear((y) => y + 1)
+                    } else {
+                      setCalMonth((m) => m + 1)
+                    }
+                  }}
+                  className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
               </div>
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Data de Fim *
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={newFairEndDate}
-                  onChange={(e) => setNewFairEndDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Local (opcional)
-                </label>
-                <input
-                  type="text"
-                  value={newFairLocation}
-                  onChange={(e) => setNewFairLocation(e.target.value)}
-                  placeholder="Ex: Peso da Régua"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold h-[38px]"
-              >
-                + Adicionar Feira
-              </button>
-            </form>
+            </div>
 
-            {fairs.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {fairs.map((f) => (
-                  <div
-                    key={f.id}
-                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-950"
-                  >
-                    <span>
-                      {f.title} ({f.startDate} → {f.endDate}
-                      {f.location ? ` · ${f.location}` : ''})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setFairs((prev) => prev.filter((x) => x.id !== f.id))}
-                      className="text-amber-700 hover:text-rose-700"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+            <div className="flex flex-wrap items-center gap-4 bg-white border border-slate-200 rounded-2xl px-4 py-3 text-xs font-medium">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showDeliveriesOnCal}
+                  onChange={(e) => setShowDeliveriesOnCal(e.target.checked)}
+                />
+                <span>Entregas de encomendas</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showFairsOnCal}
+                  onChange={(e) => setShowFairsOnCal(e.target.checked)}
+                />
+                <span>Feiras / Mercados</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showHolidaysOnCal}
+                  onChange={(e) => setShowHolidaysOnCal(e.target.checked)}
+                />
+                <span>Feriados</span>
+              </label>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-4">
+              <div className="grid grid-cols-7 gap-2 text-center text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                {['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].map((d) => (
+                  <div key={d}>{d}</div>
                 ))}
               </div>
-            )}
-
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (calMonth === 0) {
-                        setCalMonth(11)
-                        setCalYear((y) => y - 1)
-                      } else {
-                        setCalMonth((m) => m - 1)
-                      }
-                    }}
-                    className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <span className="font-display font-bold text-slate-900 capitalize min-w-[140px] text-center">
-                    {monthLabel}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (calMonth === 11) {
-                        setCalMonth(0)
-                        setCalYear((y) => y + 1)
-                      } else {
-                        setCalMonth((m) => m + 1)
-                      }
-                    }}
-                    className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const now = new Date()
-                      setCalYear(now.getFullYear())
-                      setCalMonth(now.getMonth())
-                    }}
-                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold hover:bg-slate-50"
-                  >
-                    Hoje
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-50 text-sky-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={showDeliveriesOnCal}
-                      onChange={(e) => setShowDeliveriesOnCal(e.target.checked)}
-                    />
-                    <span>Entregas</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 text-amber-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={showFairsOnCal}
-                      onChange={(e) => setShowFairsOnCal(e.target.checked)}
-                    />
-                    <span>Feiras</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 text-rose-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={showHolidaysOnCal}
-                      onChange={(e) => setShowHolidaysOnCal(e.target.checked)}
-                    />
-                    <span>Feriados</span>
-                  </label>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                {['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].map((wd) => (
-                  <div key={wd} className="py-1">
-                    {wd}
-                  </div>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-7 gap-1.5">
+              <div className="grid grid-cols-7 gap-2">
                 {calendarCells.map((cell, idx) => {
                   if (!cell.day) {
                     return (
                       <div
                         key={`empty-${idx}`}
-                        className="min-h-[96px] rounded-xl bg-slate-50/50 border border-slate-100"
+                        className="min-h-[88px] rounded-xl bg-slate-50/40"
                       />
                     )
                   }
-
                   return (
                     <div
                       key={cell.dateKey}
-                      className={`min-h-[96px] rounded-xl border p-1.5 flex flex-col gap-1 ${
-                        cell.holiday && showHolidaysOnCal
-                          ? 'bg-rose-50/40 border-rose-200/80'
-                          : 'bg-white border-slate-200/80'
-                      }`}
+                      className="min-h-[88px] rounded-xl border border-slate-200/80 p-2 bg-[#fcfcfd] flex flex-col justify-between gap-1"
                     >
-                      <span className="text-xs font-bold text-slate-700 px-1">
-                        {cell.day}
-                      </span>
-
-                      {showHolidaysOnCal && cell.holiday && (
-                        <div className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 truncate">
-                          {cell.holiday}
-                        </div>
-                      )}
-
-                      {showFairsOnCal &&
-                        cell.fairs.map((f) => (
-                          <div
-                            key={`${cell.dateKey}-${f.id}`}
-                            className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 truncate"
-                          >
-                            {f.title}
+                      <div className="text-xs font-bold text-slate-700">{cell.day}</div>
+                      <div className="space-y-1">
+                        {showHolidaysOnCal && cell.holiday && (
+                          <div className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 truncate">
+                            {cell.holiday}
                           </div>
-                        ))}
-
-                      {showDeliveriesOnCal &&
-                        cell.deliveries.map((o) => (
-                          <div
-                            key={o.id}
-                            className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 truncate"
-                          >
-                            {o.order_code || 'R3DP'} · {o.customer_name}
-                          </div>
-                        ))}
+                        )}
+                        {showFairsOnCal &&
+                          cell.fairs.map((f) => (
+                            <div
+                              key={f.id}
+                              className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 truncate"
+                            >
+                              Feira: {f.title}
+                            </div>
+                          ))}
+                        {showDeliveriesOnCal &&
+                          cell.deliveries.map((o) => (
+                            <div
+                              key={o.id}
+                              className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 truncate"
+                            >
+                              Entrega: {o.customer_name}
+                            </div>
+                          ))}
+                      </div>
                     </div>
                   )
                 })}
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-              <div className="flex items-center gap-2">
-                <Store className="w-4 h-4 text-amber-600" />
-                <h2 className="font-display text-base font-bold text-slate-900">
-                  Registo Rápido de Feira (Total Vendido)
-                </h2>
-              </div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <form
+                onSubmit={handleAddFair}
+                className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3"
+              >
+                <div className="flex items-center gap-2">
+                  <Store className="w-4 h-4 text-amber-600" />
+                  <h2 className="font-display text-sm font-bold text-slate-900">
+                    Adicionar Feira / Evento ao Calendário
+                  </h2>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    required
+                    value={newFairTitle}
+                    onChange={(e) => setNewFairTitle(e.target.value)}
+                    placeholder="Nome da feira / mercado..."
+                    className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                  <input
+                    type="text"
+                    value={newFairLocation}
+                    onChange={(e) => setNewFairLocation(e.target.value)}
+                    placeholder="Localidade (opcional)"
+                    className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Data Início
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={newFairStartDate}
+                      onChange={(e) => {
+                        setNewFairStartDate(e.target.value)
+                        if (!newFairEndDate || newFairEndDate < e.target.value) {
+                          setNewFairEndDate(e.target.value)
+                        }
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Data Fim
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={newFairEndDate}
+                      onChange={(e) => setNewFairEndDate(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+                >
+                  Guardar no Calendário
+                </button>
+              </form>
 
               <form
                 onSubmit={handleAddQuickFairSale}
-                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+                className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3"
               >
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                    Feira *
-                  </label>
+                <div className="flex items-center gap-2">
+                  <Wallet className="w-4 h-4 text-emerald-600" />
+                  <h2 className="font-display text-sm font-bold text-slate-900">
+                    Registar Total Vendido em Feira
+                  </h2>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <input
                     type="text"
                     required
                     value={quickFairTitle}
                     onChange={(e) => setQuickFairTitle(e.target.value)}
-                    placeholder="Ex: Mercado de Natal"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    placeholder="Nome da feira..."
+                    className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                   />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                    Data
-                  </label>
                   <input
                     type="date"
+                    required
                     value={quickFairDate}
                     onChange={(e) => setQuickFairDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                   />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                    Total Vendido (€) *
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    required
-                    value={quickFairTotal}
-                    onChange={(e) => setQuickFairTotal(e.target.value)}
-                    placeholder="Ex: 185.00"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                    Custos / Banca (€)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={quickFairCost}
-                    onChange={(e) => setQuickFairCost(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Total Vendido (€) *
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      required
+                      value={quickFairTotal}
+                      onChange={(e) => setQuickFairTotal(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Custos Feira (€)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={quickFairCost}
+                      onChange={(e) => setQuickFairCost(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <input
+                      type="text"
+                      value={quickFairNotes}
+                      onChange={(e) => setQuickFairNotes(e.target.value)}
+                      placeholder="Notas da feira (opcional)..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
                 </div>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-semibold h-[38px]"
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
                 >
-                  + Registar Total
+                  Registar Venda de Feira
                 </button>
               </form>
+            </div>
 
-              {fairSales.length > 0 && (
-                <div className="space-y-2 pt-2">
+            {fairSales.length > 0 && (
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+                <h3 className="font-display text-sm font-bold text-slate-900">
+                  Feiras Registadas ({fairSales.length})
+                </h3>
+                <div className="divide-y divide-slate-100">
                   {fairSales.map((fs) => (
                     <div
                       key={fs.id}
-                      className="p-3.5 rounded-xl border border-slate-200 bg-[#f8f9fb] space-y-2"
+                      className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm"
                     >
                       {editingFairSaleId === fs.id ? (
                         <form
                           onSubmit={(e) => handleSaveFairSale(e, fs.id)}
-                          className="grid grid-cols-1 sm:grid-cols-4 gap-2"
+                          className="flex-1 grid grid-cols-1 sm:grid-cols-4 gap-2"
                         >
                           <input
                             type="text"
                             value={editFairSaleTitle}
                             onChange={(e) => setEditFairSaleTitle(e.target.value)}
-                            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
                           />
                           <input
                             type="number"
                             step="0.01"
                             value={editFairSaleTotal}
                             onChange={(e) => setEditFairSaleTotal(e.target.value)}
-                            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
                           />
                           <input
                             type="number"
                             step="0.01"
                             value={editFairSaleCost}
                             onChange={(e) => setEditFairSaleCost(e.target.value)}
-                            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
                           />
-                          <div className="flex gap-1.5 justify-end">
+                          <div className="flex gap-1">
                             <button
                               type="submit"
                               className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold"
@@ -6800,36 +7016,32 @@ export const ManagementPage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => setEditingFairSaleId(null)}
-                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
                             >
                               Cancelar
                             </button>
                           </div>
                         </form>
                       ) : (
-                        <div className="flex flex-wrap items-center justify-between gap-2">
+                        <>
                           <div>
-                            <div className="font-semibold text-sm text-slate-900">
-                              {fs.fairTitle}{' '}
-                              <span className="text-xs font-normal text-slate-500">
-                                ({fs.date})
-                              </span>
-                            </div>
-                            <div className="text-xs text-slate-600">
-                              Total vendido:{' '}
-                              <strong className="text-emerald-700">
+                            <div className="font-bold text-slate-900">{fs.fairTitle}</div>
+                            <div className="text-xs text-slate-500">
+                              {fs.date} · Vendas:{' '}
+                              <span className="font-semibold text-emerald-700">
                                 {fs.totalSold.toFixed(2)} €
-                              </strong>{' '}
+                              </span>{' '}
                               · Custos: {fs.fairCost.toFixed(2)} €
+                              {fs.notes ? ` · ${fs.notes}` : ''}
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
                               onClick={() => startEditingFairSale(fs)}
-                              className="p-1.5 rounded-lg text-slate-500 hover:bg-white"
+                              className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold"
                             >
-                              <Pencil className="w-3.5 h-3.5" />
+                              Editar
                             </button>
                             <button
                               type="button"
@@ -6839,280 +7051,39 @@ export const ManagementPage: React.FC = () => {
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
-                        </div>
+                        </>
                       )}
                     </div>
                   ))}
                 </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* CALCULADORA 3D */}
-        {tab === 'calculator' && (
-          <div className="space-y-6">
-            <div>
-              <h1 className="font-display text-2xl font-bold text-slate-900">
-                Calculadora de Custos &amp; Preços 3D
-              </h1>
-              <p className="text-sm text-slate-500">
-                Calcula filamento, energia, preço por peça e margem real a partir do preço definido.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-                <h2 className="font-display text-base font-bold text-slate-900">
-                  Parâmetros da Impressão
-                </h2>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                        Preço Filamento (€ / kg)
-                      </label>
-                      {calcPriceManualEdited && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCalcPriceManualEdited(false)
-                            setCalcPricePerKg(String(averageFilamentPriceInfo.avgPrice))
-                          }}
-                          className="text-[10px] font-semibold text-amber-700 hover:underline"
-                        >
-                          Usar média compras ({averageFilamentPriceInfo.avgPrice.toFixed(2)} €)
-                        </button>
-                      )}
-                    </div>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={calcPricePerKg}
-                      onChange={(e) => {
-                        setCalcPriceManualEdited(true)
-                        setCalcPricePerKg(e.target.value)
-                      }}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                    <p className="text-[10px] text-slate-400 mt-1">
-                      {averageFilamentPriceInfo.hasPurchasesData
-                        ? `Média das bobinas em Compras: ${averageFilamentPriceInfo.avgPrice.toFixed(
-                            2
-                          )} €/kg (${averageFilamentPriceInfo.samplesCount} bobina(s))`
-                        : 'Sem bobinas registadas em Compras — padrão 16.00 €/kg'}
-                    </p>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Peso Total no Slicer (g)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={calcGrams}
-                      onChange={(e) => setCalcGrams(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Tempo de Impressão (Horas)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={calcHours}
-                      onChange={(e) => setCalcHours(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Tempo de Impressão (Minutos)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      max="59"
-                      value={calcMinutes}
-                      onChange={(e) => setCalcMinutes(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Potência Média Impressora (W)
-                    </label>
-                    <input
-                      type="number"
-                      value={calcWatts}
-                      onChange={(e) => setCalcWatts(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Tarifa Eletricidade (€ / kWh)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.001"
-                      value={calcKwhCost}
-                      onChange={(e) => setCalcKwhCost(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Nº de Peças na Placa
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={calcPiecesCount}
-                      onChange={(e) => setCalcPiecesCount(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Margem / Markup Sugerido (%)
-                    </label>
-                    <input
-                      type="number"
-                      step="1"
-                      value={calcProfitPercent}
-                      onChange={(e) => setCalcProfitPercent(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-amber-800 mb-1">
-                      Preço de Venda Pretendido para o Lote / Placa (€)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={calcCustomPrice}
-                      onChange={(e) => setCalcCustomPrice(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50/40 text-sm font-bold text-slate-900"
-                    />
-                  </div>
-                </div>
               </div>
-
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-                <h2 className="font-display text-base font-bold text-slate-900">
-                  Resultados &amp; Margem Real
-                </h2>
-
-                <div className="space-y-2.5 text-sm">
-                  <div className="flex justify-between py-2 border-b border-slate-100">
-                    <span className="text-slate-600">Custo de Filamento:</span>
-                    <span className="font-semibold text-slate-900">
-                      {calcResult.printCost.toFixed(2)} €
-                    </span>
-                  </div>
-                  <div className="flex justify-between py-2 border-b border-slate-100">
-                    <span className="text-slate-600">
-                      Custo de Energia ({calcResult.totalMinutes} min):
-                    </span>
-                    <span className="font-semibold text-slate-900">
-                      {calcResult.energyCost.toFixed(2)} €
-                    </span>
-                  </div>
-                  <div className="flex justify-between py-2 border-b border-slate-100">
-                    <span className="font-semibold text-slate-800">
-                      Custo Total da Placa ({Math.max(1, Number(calcPiecesCount) || 1)}{' '}
-                      un.):
-                    </span>
-                    <span className="font-bold text-slate-900">
-                      {calcResult.totalCost.toFixed(2)} €
-                    </span>
-                  </div>
-                  <div className="flex justify-between py-2 border-b border-slate-100">
-                    <span className="text-slate-600">Custo Unitário por Peça:</span>
-                    <span className="font-semibold text-slate-900">
-                      {calcResult.unitCost.toFixed(2)} € / un.
-                    </span>
-                  </div>
-                  <div className="flex justify-between py-2 border-b border-slate-100">
-                    <span className="text-slate-600">
-                      Venda Sugerida ({calcProfitPercent || 0}%):
-                    </span>
-                    <span className="font-semibold text-slate-800">
-                      {calcResult.salePrice.toFixed(2)} € (
-                      {calcResult.unitSalePrice.toFixed(2)} € / un.)
-                    </span>
-                  </div>
-                </div>
-
-                <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wider text-amber-900">
-                      Ao Vender a {calcResult.customPrice.toFixed(2)} €
-                    </span>
-                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-white text-amber-900 border border-amber-200">
-                      {calcResult.customUnitSalePrice.toFixed(2)} € / un.
-                    </span>
-                  </div>
-                  <div className="flex items-baseline justify-between pt-1">
-                    <span className="text-xs text-slate-700 font-medium">
-                      Lucro / Margem Calculada:
-                    </span>
-                    <span
-                      className={`text-xl font-display font-bold ${
-                        calcResult.customProfitEuro >= 0
-                          ? 'text-emerald-700'
-                          : 'text-rose-600'
-                      }`}
-                    >
-                      {calcResult.customProfitEuro.toFixed(2)} € (
-                      {calcResult.customProfitPercent.toFixed(1)}%)
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
+            )}
           </div>
         )}
 
         {/* PRODUTOS */}
         {tab === 'products' && (
-          <div className="space-y-6">
+          <div className="space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h1 className="font-display text-2xl font-bold text-slate-900">
                   Catálogo de Produtos
                 </h1>
                 <p className="text-sm text-slate-500">
-                  {products.length} produtos registados · {filteredProducts.length} visíveis no filtro
+                  {filteredProducts.length} de {products.length} produto(s) · estimativas de custo por tamanho
                 </p>
               </div>
-
-              <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1 gap-1 self-start">
+              <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1 gap-1">
                 <button
                   type="button"
                   onClick={() => setProductsSubView('list')}
                   className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
                     productsSubView === 'list'
                       ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:bg-slate-100'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Lista de Produtos ({products.length})
+                  Lista ({products.length})
                 </button>
                 <button
                   type="button"
@@ -7120,35 +7091,22 @@ export const ManagementPage: React.FC = () => {
                   className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
                     productsSubView === 'create'
                       ? 'bg-amber-500 text-slate-950'
-                      : 'text-slate-600 hover:bg-slate-100'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  + Criar Novo Produto
+                  + Criar Produto
                 </button>
               </div>
             </div>
 
-            {productsSubView === 'create' && (
+            {productsSubView === 'create' ? (
               <form
                 onSubmit={handleAddProduct}
                 className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4"
               >
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <h2 className="font-display text-base font-bold text-slate-900">
-                    Adicionar Novo Produto ao Catálogo
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => setProductsSubView('list')}
-                    className="text-xs font-semibold text-slate-500 hover:text-slate-800"
-                  >
-                    ← Voltar à lista
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                       Nome do Produto *
                     </label>
                     <input
@@ -7156,16 +7114,39 @@ export const ManagementPage: React.FC = () => {
                       required
                       value={newProdName}
                       onChange={(e) => setNewProdName(e.target.value)}
-                      placeholder="Ex: Vaso Geométrico"
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                      placeholder="Ex: Vaso Geométrico Ondulado"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                       Categoria *
                     </label>
-                    {!creatingNewCat && categoryOptions.length > 0 ? (
+                    {creatingNewCat ? (
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          required
+                          value={newCatInput}
+                          onChange={(e) => setNewCatInput(e.target.value)}
+                          placeholder="Nova categoria..."
+                          className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                        {categoryOptions.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCreatingNewCat(false)
+                              if (!newProdCat) setNewProdCat(categoryOptions[0])
+                            }}
+                            className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600"
+                          >
+                            Existente
+                          </button>
+                        )}
+                      </div>
+                    ) : (
                       <select
                         value={newProdCat}
                         onChange={(e) => {
@@ -7176,46 +7157,40 @@ export const ManagementPage: React.FC = () => {
                             setNewProdCat(e.target.value)
                           }
                         }}
-                        className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
                       >
-                        {categoryOptions.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
+                        {categoryOptions.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
                           </option>
                         ))}
                         <option value={NEW_OPTION_VALUE}>+ Nova categoria...</option>
                       </select>
-                    ) : (
-                      <div className="flex gap-1.5">
-                        <input
-                          type="text"
-                          required
-                          value={newCatInput}
-                          onChange={(e) => setNewCatInput(e.target.value)}
-                          placeholder="Escreve a categoria (ex: Decoração)"
-                          className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                        />
-                        {categoryOptions.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCreatingNewCat(false)
-                              if (!newProdCat) setNewProdCat(categoryOptions[0])
-                            }}
-                            className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 shrink-0"
-                          >
-                            Lista
-                          </button>
-                        )}
-                      </div>
                     )}
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                       Subcategoria (opcional)
                     </label>
-                    {!creatingNewSubcat ? (
+                    {creatingNewSubcat ? (
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={newSubcatInput}
+                          onChange={(e) => setNewSubcatInput(e.target.value)}
+                          placeholder="Nova subcategoria..."
+                          className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setCreatingNewSubcat(false)}
+                          className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600"
+                        >
+                          Lista
+                        </button>
+                      </div>
+                    ) : (
                       <select
                         value={newProdSubcat}
                         onChange={(e) => {
@@ -7226,58 +7201,66 @@ export const ManagementPage: React.FC = () => {
                             setNewProdSubcat(e.target.value)
                           }
                         }}
-                        className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
                       >
                         <option value="">Sem subcategoria</option>
-                        {newSubcatOptions.map((sub) => (
-                          <option key={sub} value={sub}>
-                            {sub}
+                        {newSubcatOptions.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
                           </option>
                         ))}
                         <option value={NEW_OPTION_VALUE}>+ Nova subcategoria...</option>
                       </select>
-                    ) : (
-                      <div className="flex gap-1.5">
-                        <input
-                          type="text"
-                          value={newSubcatInput}
-                          onChange={(e) => setNewSubcatInput(e.target.value)}
-                          placeholder="Escreve a subcategoria"
-                          className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setCreatingNewSubcat(false)}
-                          className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 shrink-0"
-                        >
-                          Lista
-                        </button>
-                      </div>
                     )}
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                       Material Principal
                     </label>
                     <select
                       value={newProdMaterial}
                       onChange={(e) => setNewProdMaterial(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
                     >
-                      {materialsList.map((mat) => (
-                        <option key={mat} value={mat}>
-                          {mat}
+                      {materialsList.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
                         </option>
                       ))}
                     </select>
                   </div>
 
                   <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Cores Disponíveis (seleciona ou adiciona)
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Imagem do Produto (Upload ou URL)
                     </label>
-                    <div className="flex flex-wrap gap-1.5 mb-2">
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={newProdImg}
+                        onChange={(e) => setNewProdImg(e.target.value)}
+                        placeholder="https://... ou carrega ficheiro ao lado"
+                        className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                      <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer shrink-0">
+                        <Upload className="w-3.5 h-3.5 text-amber-600" />
+                        <span>{uploadingNewImg ? 'A enviar...' : 'Carregar Foto'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleNewProductImageUpload}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-2 lg:col-span-3 space-y-2">
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Cores Disponíveis (seleciona ou escreve extra)
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
                       {colorsList.map((col) => {
                         const active = newProdSelectedColors.includes(col)
                         return (
@@ -7287,7 +7270,7 @@ export const ManagementPage: React.FC = () => {
                             onClick={() =>
                               setNewProdSelectedColors((prev) =>
                                 prev.includes(col)
-                                  ? prev.filter((c) => c !== col)
+                                  ? prev.filter((x) => x !== col)
                                   : [...prev, col]
                               )
                             }
@@ -7306,200 +7289,163 @@ export const ManagementPage: React.FC = () => {
                       type="text"
                       value={newProdExtraColors}
                       onChange={(e) => setNewProdExtraColors(e.target.value)}
-                      placeholder="Outras cores separadas por vírgula (opcional)"
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                      placeholder="Outras cores separadas por vírgula (ex: Roxo Mate, Cobre)..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
                     />
                   </div>
 
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Imagem do Produto (Upload do PC ou URL)
-                    </label>
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer shrink-0">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>
-                          {uploadingNewImg ? 'A carregar...' : 'Escolher do PC'}
-                        </span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={handleNewProductImageUpload}
-                          className="hidden"
-                        />
-                      </label>
-                      <input
-                        type="url"
-                        value={newProdImg}
-                        onChange={(e) => setNewProdImg(e.target.value)}
-                        placeholder="https://... (ou carrega do PC)"
-                        className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex items-end">
-                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer pb-2">
-                      <input
-                        type="checkbox"
-                        checked={newProdActive}
-                        onChange={(e) => setNewProdActive(e.target.checked)}
-                      />
-                      <span>Visível no site público</span>
-                    </label>
-                  </div>
-
                   <div className="sm:col-span-2 lg:col-span-3">
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                       Descrição
                     </label>
                     <input
                       type="text"
                       value={newProdDesc}
                       onChange={(e) => setNewProdDesc(e.target.value)}
-                      placeholder="Detalhes da peça, dimensões ou personalização..."
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                      placeholder="Detalhes da peça..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
                     />
                   </div>
                 </div>
 
                 {renderSizeTiersEditor(newProdSizeTiers, setNewProdSizeTiers)}
 
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setProductsSubView('list')}
-                    className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingProd || uploadingNewImg}
-                    className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-sm font-semibold disabled:opacity-60"
-                  >
-                    {savingProd ? 'A guardar...' : 'Guardar Produto'}
-                  </button>
+                <div className="flex items-center justify-between pt-2">
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newProdActive}
+                      onChange={(e) => setNewProdActive(e.target.checked)}
+                    />
+                    <span>Visível no site público</span>
+                  </label>
+
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setProductsSubView('list')}
+                      className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingProd}
+                      className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold disabled:opacity-60"
+                    >
+                      {savingProd ? 'A guardar...' : 'Guardar Produto'}
+                    </button>
+                  </div>
                 </div>
               </form>
-            )}
-
-            {productsSubView === 'list' && (
+            ) : (
               <>
                 <div className="bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                      Pesquisar
-                    </label>
-                    <input
-                      type="text"
-                      value={prodFilterText}
-                      onChange={(e) => setProdFilterText(e.target.value)}
-                      placeholder="Nome, cor, material, subcategoria..."
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                      Categoria
-                    </label>
-                    <select
-                      value={prodFilterCat}
-                      onChange={(e) => {
-                        setProdFilterCat(e.target.value)
-                        setProdFilterSubcat('Todas')
-                      }}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
-                    >
-                      {prodFilterCategories.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                      Subcategoria
-                    </label>
-                    <select
-                      value={prodFilterSubcat}
-                      onChange={(e) => setProdFilterSubcat(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
-                    >
-                      {prodFilterSubcategories.map((sub) => (
-                        <option key={sub} value={sub}>
-                          {sub}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                      Visibilidade
-                    </label>
-                    <select
-                      value={prodFilterStatus}
-                      onChange={(e) =>
-                        setProdFilterStatus(
-                          e.target.value as 'Todos' | 'Ativos' | 'Ocultos'
-                        )
-                      }
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
-                    >
-                      <option value="Todos">Todos</option>
-                      <option value="Ativos">Ativos no site</option>
-                      <option value="Ocultos">Ocultos</option>
-                    </select>
-                  </div>
+                  <input
+                    type="text"
+                    value={prodFilterText}
+                    onChange={(e) => setProdFilterText(e.target.value)}
+                    placeholder="Filtrar por nome, cor, material..."
+                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                  />
+                  <select
+                    value={prodFilterCat}
+                    onChange={(e) => {
+                      setProdFilterCat(e.target.value)
+                      setProdFilterSubcat('Todas')
+                    }}
+                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
+                  >
+                    {prodFilterCategories.map((c) => (
+                      <option key={c} value={c}>
+                        Categoria: {c}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={prodFilterSubcat}
+                    onChange={(e) => setProdFilterSubcat(e.target.value)}
+                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
+                  >
+                    {prodFilterSubcategories.map((s) => (
+                      <option key={s} value={s}>
+                        Subcategoria: {s}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={prodFilterStatus}
+                    onChange={(e) =>
+                      setProdFilterStatus(
+                        e.target.value as 'Todos' | 'Ativos' | 'Ocultos'
+                      )
+                    }
+                    className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
+                  >
+                    <option value="Todos">Estado: Todos</option>
+                    <option value="Ativos">Visíveis no site</option>
+                    <option value="Ocultos">Ocultos</option>
+                  </select>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {filteredProducts.map((prod) => {
-                    const isEditing = editingProdId === prod.id
-                    const subcat = getProductSubcat(prod)
-                    const active = isProductActive(prod)
-                    const tiers = normalizeTiers(
-                      prod.size_estimates || savedSizeMap[prod.id]
-                    )
-
-                    return (
-                      <div
-                        key={prod.id}
-                        className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col justify-between"
+                {editingProdId && (
+                  <div className="bg-white border-2 border-slate-900 rounded-2xl p-5 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h2 className="font-display text-base font-bold text-slate-900">
+                        Editar Produto
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={cancelEditingProduct}
+                        className="p-1 rounded-lg text-slate-400 hover:bg-slate-100"
                       >
-                        {isEditing ? (
-                          <form
-                            onSubmit={(e) => handleSaveEditedProduct(e, prod)}
-                            className="p-4 space-y-3"
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="text-xs font-bold uppercase tracking-wider text-amber-700">
-                                Editar Produto
-                              </span>
-                              <button
-                                type="button"
-                                onClick={cancelEditingProduct}
-                                className="p-1 text-slate-400 hover:text-slate-700"
-                              >
-                                <X className="w-4 h-4" />
-                              </button>
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    {products
+                      .filter((p) => p.id === editingProdId)
+                      .map((prod) => (
+                        <form
+                          key={prod.id}
+                          onSubmit={(e) => handleSaveEditedProduct(e, prod)}
+                          className="space-y-4"
+                        >
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                                Nome *
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                value={editProdName}
+                                onChange={(e) => setEditProdName(e.target.value)}
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                              />
                             </div>
 
-                            <input
-                              type="text"
-                              required
-                              value={editProdName}
-                              onChange={(e) => setEditProdName(e.target.value)}
-                              placeholder="Nome do produto"
-                              className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-sm"
-                            />
-
-                            <div className="grid grid-cols-2 gap-2">
-                              {!editingCreatingNewCat ? (
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                                Categoria
+                              </label>
+                              {editingCreatingNewCat ? (
+                                <div className="flex gap-1.5">
+                                  <input
+                                    type="text"
+                                    value={editNewCatInput}
+                                    onChange={(e) => setEditNewCatInput(e.target.value)}
+                                    placeholder="Nova categoria..."
+                                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingCreatingNewCat(false)}
+                                    className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
+                                  >
+                                    Lista
+                                  </button>
+                                </div>
+                              ) : (
                                 <select
                                   value={editProdCat}
                                   onChange={(e) => {
@@ -7510,28 +7456,42 @@ export const ManagementPage: React.FC = () => {
                                       setEditProdCat(e.target.value)
                                     }
                                   }}
-                                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
+                                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
                                 >
-                                  {categoryOptions.map((cat) => (
-                                    <option key={cat} value={cat}>
-                                      {cat}
+                                  {categoryOptions.map((c) => (
+                                    <option key={c} value={c}>
+                                      {c}
                                     </option>
                                   ))}
                                   <option value={NEW_OPTION_VALUE}>
                                     + Nova categoria...
                                   </option>
                                 </select>
-                              ) : (
-                                <input
-                                  type="text"
-                                  value={editNewCatInput}
-                                  onChange={(e) => setEditNewCatInput(e.target.value)}
-                                  placeholder="Nova categoria"
-                                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
-                                />
                               )}
+                            </div>
 
-                              {!editingCreatingNewSubcat ? (
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                                Subcategoria
+                              </label>
+                              {editingCreatingNewSubcat ? (
+                                <div className="flex gap-1.5">
+                                  <input
+                                    type="text"
+                                    value={editNewSubcatInput}
+                                    onChange={(e) => setEditNewSubcatInput(e.target.value)}
+                                    placeholder="Nova subcategoria..."
+                                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingCreatingNewSubcat(false)}
+                                    className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
+                                  >
+                                    Lista
+                                  </button>
+                                </div>
+                              ) : (
                                 <select
                                   value={editProdSubcat}
                                   onChange={(e) => {
@@ -7542,295 +7502,286 @@ export const ManagementPage: React.FC = () => {
                                       setEditProdSubcat(e.target.value)
                                     }
                                   }}
-                                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
+                                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
                                 >
                                   <option value="">Sem subcategoria</option>
-                                  {editSubcatOptions.map((sub) => (
-                                    <option key={sub} value={sub}>
-                                      {sub}
+                                  {editSubcatOptions.map((s) => (
+                                    <option key={s} value={s}>
+                                      {s}
                                     </option>
                                   ))}
                                   <option value={NEW_OPTION_VALUE}>
                                     + Nova subcategoria...
                                   </option>
                                 </select>
-                              ) : (
-                                <input
-                                  type="text"
-                                  value={editNewSubcatInput}
-                                  onChange={(e) => setEditNewSubcatInput(e.target.value)}
-                                  placeholder="Nova subcategoria"
-                                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
-                                />
                               )}
                             </div>
 
-                            <select
-                              value={editProdMaterial}
-                              onChange={(e) => setEditProdMaterial(e.target.value)}
-                              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
-                            >
-                              {materialsList.map((mat) => (
-                                <option key={mat} value={mat}>
-                                  {mat}
-                                </option>
-                              ))}
-                            </select>
-
-                            <div className="flex flex-wrap gap-1">
-                              {colorsList.map((col) => {
-                                const activeCol = editProdSelectedColors.includes(col)
-                                return (
-                                  <button
-                                    key={col}
-                                    type="button"
-                                    onClick={() =>
-                                      setEditProdSelectedColors((prev) =>
-                                        prev.includes(col)
-                                          ? prev.filter((c) => c !== col)
-                                          : [...prev, col]
-                                      )
-                                    }
-                                    className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${
-                                      activeCol
-                                        ? 'bg-slate-900 text-white border-slate-900'
-                                        : 'bg-white text-slate-600 border-slate-200'
-                                    }`}
-                                  >
-                                    {col}
-                                  </button>
-                                )
-                              })}
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                                Material
+                              </label>
+                              <select
+                                value={editProdMaterial}
+                                onChange={(e) => setEditProdMaterial(e.target.value)}
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                              >
+                                {materialsList.map((m) => (
+                                  <option key={m} value={m}>
+                                    {m}
+                                  </option>
+                                ))}
+                              </select>
                             </div>
 
-                            <input
-                              type="text"
-                              value={editProdExtraColors}
-                              onChange={(e) => setEditProdExtraColors(e.target.value)}
-                              placeholder="Outras cores..."
-                              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
-                            />
-
-                            <div className="flex gap-1.5">
-                              <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-[11px] font-semibold cursor-pointer shrink-0">
-                                <Upload className="w-3 h-3" />
-                                <span>{uploadingEditImg ? '...' : 'PC'}</span>
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  onChange={handleEditProductImageUpload}
-                                  className="hidden"
-                                />
+                            <div className="sm:col-span-2">
+                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                                Imagem (URL ou Upload)
                               </label>
+                              <div className="flex gap-2">
+                                <input
+                                  type="text"
+                                  value={editProdImg}
+                                  onChange={(e) => setEditProdImg(e.target.value)}
+                                  className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                                />
+                                <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold cursor-pointer shrink-0">
+                                  <Upload className="w-3.5 h-3.5 text-amber-600" />
+                                  <span>{uploadingEditImg ? 'A enviar...' : 'Upload'}</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    onChange={handleEditProductImageUpload}
+                                    className="hidden"
+                                  />
+                                </label>
+                              </div>
+                            </div>
+
+                            <div className="sm:col-span-2 lg:col-span-3 space-y-2">
+                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                Cores
+                              </label>
+                              <div className="flex flex-wrap gap-1.5">
+                                {colorsList.map((col) => {
+                                  const active = editProdSelectedColors.includes(col)
+                                  return (
+                                    <button
+                                      key={col}
+                                      type="button"
+                                      onClick={() =>
+                                        setEditProdSelectedColors((prev) =>
+                                          prev.includes(col)
+                                            ? prev.filter((x) => x !== col)
+                                            : [...prev, col]
+                                        )
+                                      }
+                                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${
+                                        active
+                                          ? 'bg-slate-900 text-white border-slate-900'
+                                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                      }`}
+                                    >
+                                      {col}
+                                    </button>
+                                  )
+                                })}
+                              </div>
                               <input
-                                type="url"
-                                value={editProdImg}
-                                onChange={(e) => setEditProdImg(e.target.value)}
-                                placeholder="URL da imagem"
-                                className="flex-1 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                                type="text"
+                                value={editProdExtraColors}
+                                onChange={(e) => setEditProdExtraColors(e.target.value)}
+                                placeholder="Outras cores separadas por vírgula..."
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
                               />
                             </div>
 
-                            <input
-                              type="text"
-                              value={editProdDesc}
-                              onChange={(e) => setEditProdDesc(e.target.value)}
-                              placeholder="Descrição"
-                              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
-                            />
-
-                            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                              <div className="flex items-center justify-between">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
-                                  Escalas de Tamanho (cm / €)
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setEditProdSizeTiers((prev) =>
-                                      applySuggestedSizesToTiers(prev, 1)
-                                    )
-                                  }
-                                  className="text-[10px] font-semibold text-amber-800 hover:underline"
-                                >
-                                  Sugerir intervalo
-                                </button>
-                              </div>
-                              {editProdSizeTiers.map((t, idx) => (
-                                <div
-                                  key={`${t.label}-${idx}`}
-                                  className="grid grid-cols-3 gap-1.5 items-center"
-                                >
-                                  <span className="text-[11px] font-semibold text-slate-700">
-                                    {t.label}
-                                  </span>
-                                  <input
-                                    type="number"
-                                    step="0.5"
-                                    value={t.sizeCm}
-                                    onChange={(e) => {
-                                      const v = e.target.value
-                                      setEditProdSizeTiers((prev) =>
-                                        prev.map((item, i) =>
-                                          i === idx ? { ...item, sizeCm: v } : item
-                                        )
-                                      )
-                                    }}
-                                    placeholder="cm"
-                                    className="px-2 py-1 rounded border border-slate-200 bg-white text-[11px]"
-                                  />
-                                  <input
-                                    type="number"
-                                    step="0.01"
-                                    value={t.estimatedCost}
-                                    onChange={(e) => {
-                                      const v = e.target.value
-                                      setEditProdSizeTiers((prev) =>
-                                        prev.map((item, i) =>
-                                          i === idx
-                                            ? { ...item, estimatedCost: v }
-                                            : item
-                                        )
-                                      )
-                                    }}
-                                    placeholder="€"
-                                    className="px-2 py-1 rounded border border-slate-200 bg-white text-[11px]"
-                                  />
-                                </div>
-                              ))}
+                            <div className="sm:col-span-2 lg:col-span-3">
+                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                                Descrição
+                              </label>
+                              <input
+                                type="text"
+                                value={editProdDesc}
+                                onChange={(e) => setEditProdDesc(e.target.value)}
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                              />
                             </div>
+                          </div>
 
-                            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
+                          {renderSizeTiersEditor(
+                            editProdSizeTiers,
+                            setEditProdSizeTiers
+                          )}
+
+                          <div className="flex items-center justify-between">
+                            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
                               <input
                                 type="checkbox"
                                 checked={editProdActive}
                                 onChange={(e) => setEditProdActive(e.target.checked)}
                               />
-                              <span>Ativo no site</span>
+                              <span>Visível no site público</span>
                             </label>
-
-                            <div className="flex justify-end gap-1.5 pt-1">
+                            <div className="flex gap-2">
                               <button
                                 type="button"
                                 onClick={cancelEditingProduct}
-                                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold"
+                                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
                               >
                                 Cancelar
                               </button>
                               <button
                                 type="submit"
-                                disabled={savingEditProd || uploadingEditImg}
-                                className="px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold"
+                                disabled={savingEditProd}
+                                className="px-5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold disabled:opacity-60"
                               >
-                                {savingEditProd ? 'A guardar...' : 'Guardar'}
+                                {savingEditProd ? 'A guardar...' : 'Guardar Alterações'}
                               </button>
                             </div>
-                          </form>
-                        ) : (
-                          <>
-                            <div>
-                              <div className="h-36 bg-slate-100 relative overflow-hidden">
-                                {prod.image_url ? (
-                                  <img
-                                    src={prod.image_url}
-                                    alt={prod.name}
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <div className="w-full h-full flex items-center justify-center text-slate-400 text-xs">
-                                    Sem imagem
-                                  </div>
-                                )}
-                                <span
-                                  className={`absolute top-2.5 right-2.5 text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
-                                    active
-                                      ? 'bg-emerald-100 text-emerald-800'
-                                      : 'bg-slate-200 text-slate-700'
-                                  }`}
-                                >
-                                  {active ? 'Ativo' : 'Oculto'}
+                          </div>
+                        </form>
+                      ))}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {filteredProducts.map((p) => {
+                    const sub = getProductSubcat(p)
+                    const activeFlag = isProductActive(p)
+                    const tiers = normalizeTiers(p.size_estimates || savedSizeMap[p.id])
+                    const hasAnyTierCost = tiers.some(
+                      (t) => Number(t.estimatedCost || 0) > 0 || Boolean(t.sizeCm)
+                    )
+                    const hasBrokenImg =
+                      Boolean(p.image_url) && Boolean(brokenMediaUrls[p.image_url || ''])
+
+                    return (
+                      <div
+                        key={p.id}
+                        className={`bg-white border rounded-2xl overflow-hidden flex flex-col justify-between ${
+                          activeFlag ? 'border-slate-200' : 'border-slate-200/70 opacity-75'
+                        }`}
+                      >
+                        <div>
+                          {p.image_url ? (
+                            hasBrokenImg ? (
+                              <div className="h-40 w-full bg-amber-50/70 border-b border-amber-200 flex flex-col items-center justify-center gap-1 p-3 text-center text-amber-900">
+                                <AlertTriangle className="w-5 h-5 text-amber-600" />
+                                <span className="text-xs font-semibold">
+                                  Imagem quebrada ou em falta
+                                </span>
+                                <span className="text-[10px] text-amber-800/80 truncate max-w-full">
+                                  {p.image_url}
                                 </span>
                               </div>
+                            ) : (
+                              <img
+                                src={p.image_url}
+                                alt={p.name}
+                                onError={() => markMediaBroken(p.image_url)}
+                                className="h-40 w-full object-cover bg-slate-100"
+                              />
+                            )
+                          ) : (
+                            <div className="h-40 w-full bg-slate-100 flex items-center justify-center text-xs text-slate-400">
+                              Sem imagem
+                            </div>
+                          )}
+                          <div className="p-4 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                                {p.category}
+                                {sub ? ` · ${sub}` : ''}
+                              </span>
+                              <span
+                                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                                  activeFlag
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-slate-100 text-slate-500'
+                                }`}
+                              >
+                                {activeFlag ? 'Visível' : 'Oculto'}
+                              </span>
+                            </div>
+                            <h3 className="font-display font-bold text-slate-900">
+                              {p.name}
+                            </h3>
+                            {p.materials_colors && (
+                              <div className="text-xs text-slate-600">
+                                {p.materials_colors}
+                              </div>
+                            )}
+                            {p.description && (
+                              <p className="text-xs text-slate-500 line-clamp-2">
+                                {p.description}
+                              </p>
+                            )}
 
-                              <div className="p-4 space-y-2">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-800">
-                                    {prod.category}
-                                  </span>
-                                  {subcat && (
-                                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                                      {subcat}
-                                    </span>
-                                  )}
+                            {hasAnyTierCost && (
+                              <div className="pt-2 border-t border-slate-100 space-y-1">
+                                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                  Custos por tamanho
                                 </div>
-
-                                <h3 className="font-display font-bold text-slate-900">
-                                  {prod.name}
-                                </h3>
-                                {prod.materials_colors && (
-                                  <p className="text-xs text-slate-500">
-                                    {prod.materials_colors}
-                                  </p>
-                                )}
-                                {prod.description && (
-                                  <p className="text-xs text-slate-600 line-clamp-2">
-                                    {prod.description}
-                                  </p>
-                                )}
-
-                                <div className="pt-1 flex flex-wrap gap-1">
+                                <div className="grid grid-cols-3 gap-1.5 text-[11px]">
                                   {tiers.map((t) => (
-                                    <span
+                                    <div
                                       key={t.label}
-                                      className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-50 border border-slate-200 text-slate-700"
+                                      className="px-2 py-1 rounded-lg bg-[#f8f9fb] border border-slate-200/70"
                                     >
-                                      {t.label}
-                                      {t.sizeCm ? ` (${t.sizeCm}cm)` : ''}:{' '}
-                                      {Number(t.estimatedCost || 0).toFixed(2)}€
-                                    </span>
+                                      <div className="font-semibold text-slate-800">
+                                        {t.label}
+                                        {t.sizeCm ? ` (${t.sizeCm}cm)` : ''}
+                                      </div>
+                                      <div className="font-bold text-amber-800">
+                                        {Number(t.estimatedCost || 0).toFixed(2)} €
+                                      </div>
+                                    </div>
                                   ))}
                                 </div>
                               </div>
-                            </div>
+                            )}
+                          </div>
+                        </div>
 
-                            <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                              <button
-                                type="button"
-                                onClick={() => toggleProductActive(prod)}
-                                className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900"
-                              >
-                                {active ? (
-                                  <>
-                                    <EyeOff className="w-3.5 h-3.5" />
-                                    <span>Ocultar</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Eye className="w-3.5 h-3.5" />
-                                    <span>Mostrar</span>
-                                  </>
-                                )}
-                              </button>
+                        <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => toggleProductActive(p)}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900"
+                          >
+                            {activeFlag ? (
+                              <>
+                                <EyeOff className="w-3.5 h-3.5" />
+                                <span>Ocultar</span>
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>Mostrar</span>
+                              </>
+                            )}
+                          </button>
 
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => startEditingProduct(prod)}
-                                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
-                                >
-                                  <Pencil className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteProduct(prod)}
-                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                          </>
-                        )}
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => startEditingProduct(p)}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+                              title="Editar"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteProduct(p)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                              title="Eliminar"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     )
                   })}
@@ -7848,7 +7799,7 @@ export const ManagementPage: React.FC = () => {
                 Materiais &amp; Cores
               </h1>
               <p className="text-sm text-slate-500">
-                Gere os materiais e cores disponíveis nos formulários de catálogo e compras.
+                Gere as listas de materiais e cores disponíveis nos formulários
               </p>
             </div>
 
@@ -7857,23 +7808,21 @@ export const ManagementPage: React.FC = () => {
                 <h2 className="font-display text-base font-bold text-slate-900">
                   Materiais ({materialsList.length})
                 </h2>
-
                 <form onSubmit={handleAddMaterialOption} className="flex gap-2">
                   <input
                     type="text"
                     value={newMaterialInput}
                     onChange={(e) => setNewMaterialInput(e.target.value)}
-                    placeholder="Novo material (ex: ASA, Silk PLA)..."
-                    className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                    placeholder="Ex: PLA Silk, ASA, PETG HF..."
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
                   />
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shrink-0"
+                    className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
                   >
                     + Adicionar
                   </button>
                 </form>
-
                 <div className="flex flex-wrap gap-2">
                   {materialsList.map((mat) => (
                     <span
@@ -7897,34 +7846,32 @@ export const ManagementPage: React.FC = () => {
                 <h2 className="font-display text-base font-bold text-slate-900">
                   Cores ({colorsList.length})
                 </h2>
-
                 <form onSubmit={handleAddColorOption} className="flex gap-2">
                   <input
                     type="text"
                     value={newColorInput}
                     onChange={(e) => setNewColorInput(e.target.value)}
-                    placeholder="Nova cor (ex: Roxo, Laranja)..."
-                    className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                    placeholder="Ex: Roxo Mate, Cobre..."
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
                   />
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shrink-0"
+                    className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
                   >
                     + Adicionar
                   </button>
                 </form>
-
                 <div className="flex flex-wrap gap-2">
                   {colorsList.map((col) => (
                     <span
                       key={col}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200/70 text-xs font-semibold text-amber-950"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-semibold text-slate-800"
                     >
                       <span>{col}</span>
                       <button
                         type="button"
                         onClick={() => handleRemoveColorOption(col)}
-                        className="text-amber-700 hover:text-rose-600"
+                        className="text-slate-400 hover:text-rose-600"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -7944,227 +7891,201 @@ export const ManagementPage: React.FC = () => {
                 Fornecedores
               </h1>
               <p className="text-sm text-slate-500">
-                {suppliers.length} fornecedores registados
+                Contactos, canais e artigos fornecidos
               </p>
             </div>
 
             <form
               onSubmit={handleAddSupplier}
-              className="bg-white border border-slate-200 rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
+              className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3"
             >
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Nome do Fornecedor *
-                </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 <input
                   type="text"
                   required
                   value={supName}
                   onChange={(e) => setSupName(e.target.value)}
-                  placeholder="Ex: Bambu Lab / 3DJake"
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  placeholder="Nome do fornecedor *"
+                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                 />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Contacto / Telefone
-                </label>
                 <input
                   type="text"
                   value={supContact}
                   onChange={(e) => setSupContact(e.target.value)}
-                  placeholder="Ex: +351 910..."
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  placeholder="Telefone / WhatsApp"
+                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                 />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Site / Email
-                </label>
                 <input
                   type="text"
                   value={supEmailOrSite}
                   onChange={(e) => setSupEmailOrSite(e.target.value)}
-                  placeholder="Ex: https://... ou geral@fornecedor.pt"
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  placeholder="Site / Email"
+                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                 />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Localização / País
-                </label>
                 <input
                   type="text"
                   value={supLocation}
                   onChange={(e) => setSupLocation(e.target.value)}
-                  placeholder="Ex: Portugal / UE"
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  placeholder="Localização"
+                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                 />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Artigos Fornecidos (separados por vírgula)
-                </label>
                 <input
                   type="text"
                   value={supArticlesText}
                   onChange={(e) => setSupArticlesText(e.target.value)}
-                  placeholder="Ex: PLA, PETG, Bicos, Ímanes"
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  placeholder="Artigos (ex: PLA, PETG, Nozzles)"
+                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                 />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Notas
-                </label>
                 <input
                   type="text"
                   value={supNotes}
                   onChange={(e) => setSupNotes(e.target.value)}
-                  placeholder="Prazos de envio, portes grátis..."
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                  placeholder="Notas (portes, prazos...)"
+                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
-
-              <div className="sm:col-span-2 lg:col-span-3 flex justify-end">
+              <div className="flex justify-end">
                 <button
                   type="submit"
-                  className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold"
+                  className="px-5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
                 >
-                  Guardar Fornecedor
+                  + Guardar Fornecedor
                 </button>
               </div>
             </form>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {suppliers.map((sup) => (
-                <div
-                  key={sup.id}
-                  className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5"
-                >
-                  {editingSupplierId === sup.id ? (
+            {editingSupplierId && (
+              <div className="bg-white border-2 border-slate-900 rounded-2xl p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-sm font-bold text-slate-900">
+                    Editar Fornecedor
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setEditingSupplierId(null)}
+                    className="p-1 rounded-lg text-slate-400 hover:bg-slate-100"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                {suppliers
+                  .filter((s) => s.id === editingSupplierId)
+                  .map((sup) => (
                     <form
+                      key={sup.id}
                       onSubmit={(e) => handleSaveEditedSupplier(e, sup)}
-                      className="space-y-2"
+                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"
                     >
                       <input
                         type="text"
                         required
                         value={editSupName}
                         onChange={(e) => setEditSupName(e.target.value)}
-                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-sm"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                       />
                       <input
                         type="text"
                         value={editSupContact}
                         onChange={(e) => setEditSupContact(e.target.value)}
-                        placeholder="Contacto"
-                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                        placeholder="Telefone / WhatsApp"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                       />
                       <input
                         type="text"
                         value={editSupEmailOrSite}
                         onChange={(e) => setEditSupEmailOrSite(e.target.value)}
                         placeholder="Site / Email"
-                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                       />
                       <input
                         type="text"
                         value={editSupLocation}
                         onChange={(e) => setEditSupLocation(e.target.value)}
                         placeholder="Localização"
-                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                       />
                       <input
                         type="text"
                         value={editSupArticlesText}
                         onChange={(e) => setEditSupArticlesText(e.target.value)}
-                        placeholder="Artigos (ex: PLA, PETG)"
-                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                        placeholder="Artigos (separados por vírgula)"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                       />
                       <input
                         type="text"
                         value={editSupNotes}
                         onChange={(e) => setEditSupNotes(e.target.value)}
                         placeholder="Notas"
-                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
                       />
-                      <div className="flex justify-end gap-1.5">
+                      <div className="sm:col-span-2 lg:col-span-3 flex justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => setEditingSupplierId(null)}
-                          className="px-3 py-1 rounded-lg border border-slate-200 text-xs"
+                          className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
                         >
                           Cancelar
                         </button>
                         <button
                           type="submit"
-                          className="px-3 py-1 rounded-lg bg-slate-900 text-white text-xs font-semibold"
+                          className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
                         >
-                          Guardar
+                          Guardar Fornecedor
                         </button>
                       </div>
                     </form>
-                  ) : (
-                    <>
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <h3 className="font-display font-bold text-slate-900">
-                            {sup.name}
-                          </h3>
-                          {sup.location && (
-                            <p className="text-xs text-slate-500">{sup.location}</p>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => startEditingSupplier(sup)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteSupplier(sup)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                  ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {suppliers.map((sup) => (
+                <div
+                  key={sup.id}
+                  className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="font-display font-bold text-slate-900">
+                        {sup.name}
+                      </h3>
+                      <div className="text-xs text-slate-500">
+                        {[sup.contact, sup.emailOrSite, sup.location]
+                          .filter(Boolean)
+                          .join(' · ') || 'Sem contacto'}
                       </div>
-
-                      {sup.contact && (
-                        <p className="text-xs text-slate-700 font-medium">{sup.contact}</p>
-                      )}
-                      {sup.emailOrSite && (
-                        <p className="text-xs text-slate-600 break-all">{sup.emailOrSite}</p>
-                      )}
-
-                      {sup.articles && sup.articles.length > 0 && (
-                        <div className="flex flex-wrap gap-1 pt-1">
-                          {sup.articles.map((art) => (
-                            <span
-                              key={art}
-                              className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700"
-                            >
-                              {art}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      {sup.notes && (
-                        <p className="text-xs text-slate-500 pt-1 border-t border-slate-100">
-                          {sup.notes}
-                        </p>
-                      )}
-                    </>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => startEditingSupplier(sup)}
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSupplier(sup)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {sup.articles && sup.articles.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {sup.articles.map((art) => (
+                        <span
+                          key={art}
+                          className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-50 text-amber-900"
+                        >
+                          {art}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {sup.notes && (
+                    <p className="text-xs text-slate-500">{sup.notes}</p>
                   )}
                 </div>
               ))}
@@ -8181,16 +8102,18 @@ export const ManagementPage: React.FC = () => {
                   Compras a Fornecedores
                 </h1>
                 <p className="text-sm text-slate-500">
-                  Regista bobinas de filamento ou outros itens (bicos, ímanes, cola, embalagens...)
+                  Custo médio de filamento calculado:{' '}
+                  <span className="font-semibold text-slate-800">
+                    {averageFilamentPriceInfo.avgPrice.toFixed(2)} €/kg
+                  </span>
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setShowNewPurchaseForm(!showNewPurchaseForm)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-semibold self-start"
+                onClick={() => setShowNewPurchaseForm((prev) => !prev)}
+                className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
               >
-                <Plus className="w-4 h-4" />
-                <span>{showNewPurchaseForm ? 'Fechar Formulário' : 'Nova Compra'}</span>
+                {showNewPurchaseForm ? 'Fechar' : '+ Nova Compra'}
               </button>
             </div>
 
@@ -8199,56 +8122,39 @@ export const ManagementPage: React.FC = () => {
                 onSubmit={handleAddPurchase}
                 className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4"
               >
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Fornecedor *
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Fornecedor
                     </label>
-                    <select
+                    <input
+                      type="text"
+                      list="suppliers-datalist"
                       value={purSupplier}
                       onChange={(e) => setPurSupplier(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
-                    >
-                      {suppliers.length === 0 ? (
-                        <option value="Fornecedor">Fornecedor</option>
-                      ) : (
-                        suppliers.map((s) => (
-                          <option key={s.id} value={s.name}>
-                            {s.name}
-                          </option>
-                        ))
-                      )}
-                    </select>
+                      placeholder="Fornecedor..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                    <datalist id="suppliers-datalist">
+                      {suppliers.map((s) => (
+                        <option key={s.id} value={s.name} />
+                      ))}
+                    </datalist>
                   </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Descrição Geral *
+                  <div className="sm:col-span-2">
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Descrição da Compra
                     </label>
                     <input
                       type="text"
                       value={purDesc}
                       onChange={(e) => setPurDesc(e.target.value)}
-                      placeholder="Ex: Encomenda bobinas e bicos"
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                      placeholder="Ex: 4x PLA Matte, nozzles 0.4..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
                     />
                   </div>
-
                   <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                      Valor Total (€)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={purAmount}
-                      onChange={(e) => setPurAmount(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                       Estado
                     </label>
                     <select
@@ -8256,7 +8162,7 @@ export const ManagementPage: React.FC = () => {
                       onChange={(e) =>
                         setPurStatus(e.target.value as 'Pendente' | 'Concluída')
                       }
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
                     >
                       <option value="Pendente">Pendente</option>
                       <option value="Concluída">Concluída</option>
@@ -8264,116 +8170,102 @@ export const ManagementPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="p-4 rounded-xl bg-[#f8f9fb] border border-slate-200 space-y-3">
-                  <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                    Detalhe por Bobina de Filamento ou Outro Item
+                <div className="p-3.5 rounded-xl bg-[#f8f9fb] border border-slate-200 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Linhas detalhadas (filamento ou outros artigos)
+                    </span>
+                    <div className="inline-flex rounded-lg bg-white border border-slate-200 p-0.5 text-[11px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setLineKind('filament')}
+                        className={`px-2.5 py-1 rounded-md ${
+                          lineKind === 'filament'
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        Filamento
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLineKind('item')}
+                        className={`px-2.5 py-1 rounded-md ${
+                          lineKind === 'item'
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        Outro Item
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2 items-end">
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                        Tipo
-                      </label>
-                      <select
-                        value={lineKind}
-                        onChange={(e) =>
-                          setLineKind(e.target.value as PurchaseLineKind)
-                        }
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
-                      >
-                        <option value="filament">Filamento (bobina)</option>
-                        <option value="item">Outro Item / Consumível</option>
-                      </select>
-                    </div>
-
+                  <div className="grid grid-cols-1 sm:grid-cols-6 gap-2">
                     {lineKind === 'filament' ? (
                       <>
-                        <div>
-                          <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                            Material
-                          </label>
-                          <select
-                            value={lineMaterial}
-                            onChange={(e) => setLineMaterial(e.target.value)}
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                          >
-                            {materialsList.map((m) => (
-                              <option key={m} value={m}>
-                                {m}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                            Cor
-                          </label>
-                          <select
-                            value={lineColor}
-                            onChange={(e) => setLineColor(e.target.value)}
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                          >
-                            {colorsList.map((c) => (
-                              <option key={c} value={c}>
-                                {c}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                        <select
+                          value={lineMaterial}
+                          onChange={(e) => setLineMaterial(e.target.value)}
+                          className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
+                        >
+                          {materialsList.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={lineColor}
+                          onChange={(e) => setLineColor(e.target.value)}
+                          className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
+                        >
+                          {colorsList.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
                       </>
                     ) : (
-                      <div className="sm:col-span-2">
-                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                          Nome do Item (ex: Bico 0.4mm, Ímanes, Cola...)
-                        </label>
-                        <input
-                          type="text"
-                          value={lineLabel}
-                          onChange={(e) => setLineLabel(e.target.value)}
-                          placeholder="Ex: Bico 0.4mm Hardened Steel"
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                        />
-                      </div>
+                      <input
+                        type="text"
+                        value={lineLabel}
+                        onChange={(e) => setLineLabel(e.target.value)}
+                        placeholder="Artigo (ex: Nozzle 0.4, Ímanes)"
+                        className="sm:col-span-2 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
+                      />
                     )}
 
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                        Qtd (un. / bob.)
-                      </label>
-                      <input
-                        type="number"
-                        min="1"
-                        value={lineSpools}
-                        onChange={(e) => setLineSpools(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                      />
+                    <input
+                      type="number"
+                      min="1"
+                      value={lineSpools}
+                      onChange={(e) => setLineSpools(e.target.value)}
+                      placeholder="Qtd"
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
+                    />
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={lineUnitPrice}
+                      onChange={(e) => setLineUnitPrice(e.target.value)}
+                      placeholder="Preço un. (€)"
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs bg-white"
+                    />
+                    <div className="sm:col-span-2 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={handleAddPurchaseLine}
+                        className="flex-1 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold"
+                      >
+                        + Adicionar Linha
+                      </button>
                     </div>
-
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                        Preço Un. (€)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={lineUnitPrice}
-                        onChange={(e) => setLineUnitPrice(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                      />
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleAddPurchaseLine}
-                      className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold h-[32px]"
-                    >
-                      + Linha
-                    </button>
                   </div>
 
                   {purLines.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 pt-1">
+                    <div className="flex flex-wrap gap-1.5">
                       {purLines.map((l) => (
                         <span
                           key={l.id}
@@ -8397,27 +8289,114 @@ export const ManagementPage: React.FC = () => {
                   )}
                 </div>
 
-                <div className="flex justify-end">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs font-bold text-slate-600">
+                      Total Compra (€):
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={purAmount}
+                      onChange={(e) => setPurAmount(e.target.value)}
+                      className="w-28 px-3 py-1.5 rounded-xl border border-slate-200 text-sm font-semibold"
+                    />
+                  </div>
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold"
+                    className="px-5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
                   >
-                    Registar Compra
+                    Guardar Compra
                   </button>
                 </div>
               </form>
             )}
 
+            {editingPurchaseId && (
+              <div className="bg-white border-2 border-slate-900 rounded-2xl p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-sm font-bold text-slate-900">
+                    Editar Compra
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setEditingPurchaseId(null)}
+                    className="p-1 rounded-lg text-slate-400 hover:bg-slate-100"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                {purchases
+                  .filter((p) => p.id === editingPurchaseId)
+                  .map((pur) => (
+                    <form
+                      key={pur.id}
+                      onSubmit={(e) => handleSaveEditedPurchase(e, pur)}
+                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3"
+                    >
+                      <input
+                        type="text"
+                        required
+                        value={editPurSupplier}
+                        onChange={(e) => setEditPurSupplier(e.target.value)}
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                      <input
+                        type="text"
+                        required
+                        value={editPurDesc}
+                        onChange={(e) => setEditPurDesc(e.target.value)}
+                        className="sm:col-span-2 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={editPurAmount}
+                        onChange={(e) => setEditPurAmount(e.target.value)}
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      />
+                      <select
+                        value={editPurStatus}
+                        onChange={(e) =>
+                          setEditPurStatus(
+                            e.target.value as 'Pendente' | 'Concluída'
+                          )
+                        }
+                        className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+                      >
+                        <option value="Pendente">Pendente</option>
+                        <option value="Concluída">Concluída</option>
+                      </select>
+                      <div className="sm:col-span-2 lg:col-span-5 flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingPurchaseId(null)}
+                          className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="submit"
+                          className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+                        >
+                          Guardar Compra
+                        </button>
+                      </div>
+                    </form>
+                  ))}
+              </div>
+            )}
+
             <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[780px]">
+              <table className="w-full text-left border-collapse min-w-[700px]">
                 <thead>
                   <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    <th className="py-3.5 px-4">Data</th>
-                    <th className="py-3.5 px-4">Fornecedor</th>
-                    <th className="py-3.5 px-4">Descrição</th>
-                    <th className="py-3.5 px-4">Estado</th>
-                    <th className="py-3.5 px-4 text-right">Valor</th>
-                    <th className="py-3.5 px-4 text-right">Ações</th>
+                    <th className="py-3 px-4">Data</th>
+                    <th className="py-3 px-4">Fornecedor</th>
+                    <th className="py-3 px-4">Descrição</th>
+                    <th className="py-3 px-4">Estado</th>
+                    <th className="py-3 px-4 text-right">Valor</th>
+                    <th className="py-3 px-4 text-right">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
@@ -8427,116 +8406,277 @@ export const ManagementPage: React.FC = () => {
                         colSpan={6}
                         className="py-8 px-4 text-center text-xs text-slate-500"
                       >
-                        Nenhuma compra registada.
+                        Sem compras registadas.
                       </td>
                     </tr>
                   ) : (
                     purchases.map((p) => (
-                      <React.Fragment key={p.id}>
-                        <tr className="hover:bg-slate-50/70">
-                          <td className="py-3.5 px-4 font-mono text-xs text-slate-500">
-                            {p.date}
-                          </td>
-                          <td className="py-3.5 px-4 font-semibold text-slate-900">
-                            {p.supplierName}
-                          </td>
-                          <td className="py-3.5 px-4 text-slate-700">{p.description}</td>
-                          <td className="py-3.5 px-4">
-                            <span
-                              className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
-                                p.status === 'Concluída'
-                                  ? 'bg-emerald-50 text-emerald-800'
-                                  : 'bg-amber-50 text-amber-800'
-                              }`}
-                            >
-                              {p.status}
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-semibold text-slate-900">
-                            {p.amount.toFixed(2)} €
-                          </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-1">
-                            <button
-                              type="button"
-                              onClick={() => startEditingPurchase(p)}
-                              className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeletePurchase(p)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-
-                        {editingPurchaseId === p.id && (
-                          <tr className="bg-amber-50/40">
-                            <td colSpan={6} className="p-4">
-                              <form
-                                onSubmit={(e) => handleSaveEditedPurchase(e, p)}
-                                className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end"
-                              >
-                                <input
-                                  type="text"
-                                  required
-                                  value={editPurSupplier}
-                                  onChange={(e) => setEditPurSupplier(e.target.value)}
-                                  className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs"
-                                />
-                                <input
-                                  type="text"
-                                  required
-                                  value={editPurDesc}
-                                  onChange={(e) => setEditPurDesc(e.target.value)}
-                                  className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs"
-                                />
-                                <input
-                                  type="number"
-                                  step="0.01"
-                                  value={editPurAmount}
-                                  onChange={(e) => setEditPurAmount(e.target.value)}
-                                  className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs"
-                                />
-                                <select
-                                  value={editPurStatus}
-                                  onChange={(e) =>
-                                    setEditPurStatus(
-                                      e.target.value as 'Pendente' | 'Concluída'
-                                    )
-                                  }
-                                  className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs"
-                                >
-                                  <option value="Pendente">Pendente</option>
-                                  <option value="Concluída">Concluída</option>
-                                </select>
-                                <div className="flex gap-1.5 justify-end">
-                                  <button
-                                    type="submit"
-                                    className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold"
-                                  >
-                                    Guardar
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingPurchaseId(null)}
-                                    className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs"
-                                  >
-                                    Cancelar
-                                  </button>
-                                </div>
-                              </form>
-                            </td>
-                          </tr>
-                        )}
-                      </React.Fragment>
+                      <tr key={p.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4 font-mono text-xs text-slate-500">
+                          {p.date}
+                        </td>
+                        <td className="py-3 px-4 font-semibold text-slate-900">
+                          {p.supplierName}
+                        </td>
+                        <td className="py-3 px-4 text-slate-700">{p.description}</td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
+                              p.status === 'Concluída'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-amber-50 text-amber-800'
+                            }`}
+                          >
+                            {p.status}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right font-bold text-slate-900">
+                          {p.amount.toFixed(2)} €
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap space-x-1">
+                          <button
+                            type="button"
+                            onClick={() => startEditingPurchase(p)}
+                            className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700"
+                          >
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePurchase(p)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 inline-flex items-center align-middle"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
                     ))
                   )}
                 </tbody>
               </table>
+            </div>
+          </div>
+        )}
+
+        {/* CALCULADORA 3D */}
+        {tab === 'calculator' && (
+          <div className="space-y-6">
+            <div>
+              <h1 className="font-display text-2xl font-bold text-slate-900">
+                Calculadora de Custos &amp; Preços 3D
+              </h1>
+              <p className="text-sm text-slate-500">
+                Estima filamento, energia elétrica, margem e preço por peça
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+                <h2 className="font-display text-sm font-bold text-slate-900">
+                  Parâmetros da Impressão
+                </h2>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Preço Filamento (€/kg)
+                      </label>
+                      {calcPriceManualEdited && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCalcPriceManualEdited(false)
+                            setCalcPricePerKg(
+                              String(averageFilamentPriceInfo.avgPrice)
+                            )
+                          }}
+                          className="text-[10px] font-semibold text-amber-700 hover:underline"
+                        >
+                          Usar média ({averageFilamentPriceInfo.avgPrice} €)
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={calcPricePerKg}
+                      onChange={(e) => {
+                        setCalcPriceManualEdited(true)
+                        setCalcPricePerKg(e.target.value)
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Peso Total (gramas)
+                    </label>
+                    <input
+                      type="number"
+                      step="1"
+                      value={calcGrams}
+                      onChange={(e) => setCalcGrams(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Tempo (Horas)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={calcHours}
+                      onChange={(e) => setCalcHours(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Tempo (Minutos)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="59"
+                      value={calcMinutes}
+                      onChange={(e) => setCalcMinutes(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Potência Impressora (W)
+                    </label>
+                    <input
+                      type="number"
+                      value={calcWatts}
+                      onChange={(e) => setCalcWatts(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Custo Energia (€/kWh)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.001"
+                      value={calcKwhCost}
+                      onChange={(e) => setCalcKwhCost(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Nº de Peças na Placa
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={calcPiecesCount}
+                      onChange={(e) => setCalcPiecesCount(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                      Margem Alvo (%)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={calcProfitPercent}
+                      onChange={(e) => setCalcProfitPercent(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+                <h2 className="font-display text-sm font-bold text-slate-900">
+                  Resultados &amp; Simulação de Preço
+                </h2>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="p-3.5 rounded-xl bg-[#f8f9fb] border border-slate-200">
+                    <div className="text-[11px] text-slate-500">Custo Filamento</div>
+                    <div className="text-lg font-display font-bold text-slate-900 mt-0.5">
+                      {calcResult.printCost.toFixed(2)} €
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-[#f8f9fb] border border-slate-200">
+                    <div className="text-[11px] text-slate-500">Custo Energia</div>
+                    <div className="text-lg font-display font-bold text-slate-900 mt-0.5">
+                      {calcResult.energyCost.toFixed(2)} €
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200">
+                    <div className="text-[11px] text-amber-900 font-semibold">
+                      Custo Total Placa
+                    </div>
+                    <div className="text-xl font-display font-bold text-slate-900 mt-0.5">
+                      {calcResult.totalCost.toFixed(2)} €
+                    </div>
+                    <div className="text-[11px] text-slate-600 mt-0.5">
+                      Unitário: {calcResult.unitCost.toFixed(2)} €
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                    <div className="text-[11px] text-emerald-900 font-semibold">
+                      Venda Sugerida (+{calcProfitPercent}%)
+                    </div>
+                    <div className="text-xl font-display font-bold text-emerald-800 mt-0.5">
+                      {calcResult.salePrice.toFixed(2)} €
+                    </div>
+                    <div className="text-[11px] text-emerald-900 mt-0.5">
+                      Unitário: {calcResult.unitSalePrice.toFixed(2)} €
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 space-y-2">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Simular Preço de Venda Total (€)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={calcCustomPrice}
+                    onChange={(e) => setCalcCustomPrice(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold"
+                  />
+                  <div className="text-xs text-slate-600 flex flex-wrap justify-between gap-2 pt-1">
+                    <span>
+                      Lucro estimado:{' '}
+                      <strong className="text-slate-900">
+                        {calcResult.customProfitEuro.toFixed(2)} €
+                      </strong>
+                    </span>
+                    <span>
+                      Margem real:{' '}
+                      <strong className="text-slate-900">
+                        {calcResult.customProfitPercent.toFixed(1)}%
+                      </strong>
+                    </span>
+                    <span>
+                      Preço/peça:{' '}
+                      <strong className="text-slate-900">
+                        {calcResult.customUnitSalePrice.toFixed(2)} €
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -8549,232 +8689,239 @@ export const ManagementPage: React.FC = () => {
                 Notícias &amp; Destaques (Página Inicial)
               </h1>
               <p className="text-sm text-slate-500">
-                Publica novidades, feiras ou promoções no site público.
+                Publica novidades, feiras ou promoções na página principal
               </p>
             </div>
 
             <form
               onSubmit={handleAddNews}
-              className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4"
+              className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3"
             >
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Título *
-                  </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <input
+                  type="text"
+                  required
+                  value={newNewsTitle}
+                  onChange={(e) => setNewNewsTitle(e.target.value)}
+                  placeholder="Título da notícia *"
+                  className="sm:col-span-2 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+                <input
+                  type="text"
+                  value={newNewsTag}
+                  onChange={(e) => setNewNewsTag(e.target.value)}
+                  placeholder="Etiqueta (ex: Novidade, Feira)"
+                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+                <div className="sm:col-span-3 flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
-                    required
-                    value={newNewsTitle}
-                    onChange={(e) => setNewNewsTitle(e.target.value)}
-                    placeholder="Ex: Novas cores PLA Matte!"
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                    value={newNewsImg}
+                    onChange={(e) => setNewNewsImg(e.target.value)}
+                    placeholder="URL da imagem ou carrega ficheiro..."
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
                   />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Etiqueta
-                  </label>
-                  <input
-                    type="text"
-                    value={newNewsTag}
-                    onChange={(e) => setNewNewsTag(e.target.value)}
-                    placeholder="Novidade / Feira / Promoção"
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Imagem (Upload ou URL)
-                  </label>
-                  <div className="flex gap-1.5">
-                    <label className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold cursor-pointer shrink-0">
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>{uploadingNewsImg ? '...' : 'PC'}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handleNewNewsImageUpload}
-                        className="hidden"
-                      />
-                    </label>
+                  <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold cursor-pointer shrink-0">
+                    <Upload className="w-3.5 h-3.5 text-amber-600" />
+                    <span>{uploadingNewsImg ? 'A enviar...' : 'Carregar Foto'}</span>
                     <input
-                      type="url"
-                      value={newNewsImg}
-                      onChange={(e) => setNewNewsImg(e.target.value)}
-                      placeholder="https://..."
-                      className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                      type="file"
+                      accept="image/*"
+                      onChange={handleNewNewsImageUpload}
+                      className="hidden"
                     />
-                  </div>
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                    Resumo / Texto *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newNewsSummary}
-                    onChange={(e) => setNewNewsSummary(e.target.value)}
-                    placeholder="Texto curto que aparece na página inicial..."
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-
-                <div className="flex items-end">
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer pb-2">
-                    <input
-                      type="checkbox"
-                      checked={newNewsActive}
-                      onChange={(e) => setNewNewsActive(e.target.checked)}
-                    />
-                    <span>Publicar na Home</span>
                   </label>
                 </div>
+                <textarea
+                  rows={2}
+                  required
+                  value={newNewsSummary}
+                  onChange={(e) => setNewNewsSummary(e.target.value)}
+                  placeholder="Resumo / texto da notícia *"
+                  className="sm:col-span-3 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                />
               </div>
-
-              <div className="flex justify-end">
+              <div className="flex items-center justify-between">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newNewsActive}
+                    onChange={(e) => setNewNewsActive(e.target.checked)}
+                  />
+                  <span>Publicar imediatamente na Home</span>
+                </label>
                 <button
                   type="submit"
-                  disabled={savingNews || uploadingNewsImg}
-                  className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold"
+                  disabled={savingNews}
+                  className="px-5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold disabled:opacity-60"
                 >
-                  {savingNews ? 'A publicar...' : 'Guardar Notícia'}
+                  {savingNews ? 'A publicar...' : '+ Publicar Notícia'}
                 </button>
               </div>
             </form>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {newsList.map((item) => (
-                <div
-                  key={item.id}
-                  className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3"
-                >
-                  {editingNewsId === item.id ? (
+            {editingNewsId && (
+              <div className="bg-white border-2 border-slate-900 rounded-2xl p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-sm font-bold text-slate-900">
+                    Editar Notícia
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={cancelEditingNews}
+                    className="p-1 rounded-lg text-slate-400 hover:bg-slate-100"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                {newsList
+                  .filter((n) => n.id === editingNewsId)
+                  .map((item) => (
                     <form
+                      key={item.id}
                       onSubmit={(e) => handleSaveEditedNews(e, item)}
-                      className="space-y-2.5"
+                      className="space-y-3"
                     >
-                      <input
-                        type="text"
-                        required
-                        value={editNewsTitle}
-                        onChange={(e) => setEditNewsTitle(e.target.value)}
-                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-sm"
-                      />
-                      <input
-                        type="text"
-                        value={editNewsTag}
-                        onChange={(e) => setEditNewsTag(e.target.value)}
-                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
-                      />
-                      <input
-                        type="text"
-                        required
-                        value={editNewsSummary}
-                        onChange={(e) => setEditNewsSummary(e.target.value)}
-                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
-                      />
-                      <div className="flex gap-1.5">
-                        <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold cursor-pointer shrink-0">
-                          <Upload className="w-3 h-3" />
-                          <span>{uploadingEditNewsImg ? '...' : 'PC'}</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            onChange={handleEditNewsImageUpload}
-                            className="hidden"
-                          />
-                        </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <input
-                          type="url"
-                          value={editNewsImg}
-                          onChange={(e) => setEditNewsImg(e.target.value)}
-                          placeholder="URL da imagem"
-                          className="flex-1 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                          type="text"
+                          required
+                          value={editNewsTitle}
+                          onChange={(e) => setEditNewsTitle(e.target.value)}
+                          className="sm:col-span-2 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                        <input
+                          type="text"
+                          value={editNewsTag}
+                          onChange={(e) => setEditNewsTag(e.target.value)}
+                          className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                        />
+                        <div className="sm:col-span-3 flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            value={editNewsImg}
+                            onChange={(e) => setEditNewsImg(e.target.value)}
+                            className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                          />
+                          <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold cursor-pointer shrink-0">
+                            <Upload className="w-3.5 h-3.5 text-amber-600" />
+                            <span>
+                              {uploadingEditNewsImg ? 'A enviar...' : 'Carregar Foto'}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={handleEditNewsImageUpload}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+                        <textarea
+                          rows={2}
+                          required
+                          value={editNewsSummary}
+                          onChange={(e) => setEditNewsSummary(e.target.value)}
+                          className="sm:col-span-3 px-3 py-2 rounded-xl border border-slate-200 text-sm"
                         />
                       </div>
-                      <label className="inline-flex items-center gap-2 text-xs font-medium">
-                        <input
-                          type="checkbox"
-                          checked={editNewsActive}
-                          onChange={(e) => setEditNewsActive(e.target.checked)}
-                        />
-                        <span>Ativa</span>
-                      </label>
-                      <div className="flex justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={cancelEditingNews}
-                          className="px-3 py-1 rounded-lg border border-slate-200 text-xs"
-                        >
-                          Cancelar
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={updatingNews || uploadingEditNewsImg}
-                          className="px-3 py-1 rounded-lg bg-slate-900 text-white text-xs font-semibold"
-                        >
-                          Guardar
-                        </button>
+                      <div className="flex items-center justify-between">
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold">
+                          <input
+                            type="checkbox"
+                            checked={editNewsActive}
+                            onChange={(e) => setEditNewsActive(e.target.checked)}
+                          />
+                          <span>Ativa na Home</span>
+                        </label>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={cancelEditingNews}
+                            className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={updatingNews}
+                            className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold"
+                          >
+                            {updatingNews ? 'A guardar...' : 'Guardar Notícia'}
+                          </button>
+                        </div>
                       </div>
                     </form>
-                  ) : (
-                    <>
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-50 text-amber-800">
-                            {item.tag || 'Novidade'}
-                          </span>
-                          <h3 className="font-display font-bold text-slate-900 mt-1">
-                            {item.title}
-                          </h3>
+                  ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {newsList.map((n) => {
+                const hasBrokenNewsImg =
+                  Boolean(n.image_url) && Boolean(brokenMediaUrls[n.image_url || ''])
+                return (
+                  <div
+                    key={n.id}
+                    className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5"
+                  >
+                    {n.image_url &&
+                      (hasBrokenNewsImg ? (
+                        <div className="h-36 w-full rounded-xl bg-amber-50/70 border border-amber-200 flex items-center justify-center gap-1.5 text-xs font-semibold text-amber-900">
+                          <AlertTriangle className="w-4 h-4 text-amber-600" />
+                          <span>Imagem quebrada ou em falta</span>
                         </div>
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            item.active
-                              ? 'bg-emerald-50 text-emerald-800'
-                              : 'bg-slate-100 text-slate-500'
-                          }`}
-                        >
-                          {item.active ? 'Ativa' : 'Oculta'}
-                        </span>
-                      </div>
-
-                      <p className="text-xs text-slate-600">{item.summary}</p>
-
-                      <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                      ) : (
+                        <img
+                          src={n.image_url}
+                          alt={n.title}
+                          onError={() => markMediaBroken(n.image_url)}
+                          className="h-36 w-full object-cover rounded-xl bg-slate-100"
+                        />
+                      ))}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                        {n.tag || 'Novidade'}
+                      </span>
+                      <span
+                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                          n.active
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        {n.active ? 'Ativa' : 'Oculta'}
+                      </span>
+                    </div>
+                    <h3 className="font-display font-bold text-slate-900">{n.title}</h3>
+                    <p className="text-xs text-slate-600">{n.summary}</p>
+                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
+                      <button
+                        type="button"
+                        onClick={() => toggleNewsActive(n)}
+                        className="text-xs font-semibold text-slate-600 hover:text-slate-900"
+                      >
+                        {n.active ? 'Ocultar' : 'Ativar'}
+                      </button>
+                      <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => toggleNewsActive(item)}
-                          className="text-xs font-semibold text-slate-600 hover:text-slate-900"
+                          onClick={() => startEditingNews(n)}
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
                         >
-                          {item.active ? 'Ocultar' : 'Ativar'}
+                          <Pencil className="w-3.5 h-3.5" />
                         </button>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => startEditingNews(item)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteNews(item)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteNews(n)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-                    </>
-                  )}
-                </div>
-              ))}
+                    </div>
+                  </div>
+                )
+              })}
             </div>
           </div>
         )}
